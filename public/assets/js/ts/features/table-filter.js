@@ -123,7 +123,7 @@ function filterTable(elements) {
     }
     renderPagination(elements, matchingRows.length, pageCount);
 }
-SDS.onPageLoad(() => {
+document.addEventListener('DOMContentLoaded', () => {
     const elements = getTableFilterElements();
     if (!elements)
         return;

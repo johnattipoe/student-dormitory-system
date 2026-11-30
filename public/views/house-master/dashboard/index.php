@@ -48,9 +48,9 @@ $studentIds = array_unique(array_filter(array_map(
     static fn(array $record): string => (string) ($record['studentId'] ?? ''),
     array_slice($todayAttendance, 0, 6)
 )));
-foreach ($studentIds as $studentId) {
-    $student = StudentService::find($studentId);
-    if ($student && (string) ($student['houseId'] ?? '') === $houseId) {
+foreach (StudentService::forIds(array_values($studentIds)) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '' && (string) ($student['houseId'] ?? '') === $houseId) {
         $studentMap[$studentId] = $student;
     }
 }

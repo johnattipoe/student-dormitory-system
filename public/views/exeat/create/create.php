@@ -12,7 +12,7 @@ if (!defined('APP_ROOT')) {
     }
 }
 
-$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT, ROLE_STUDENT];
+$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_STUDENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\ExeatService;
@@ -24,8 +24,12 @@ $role = current_role() ?? '';
 $user = current_user() ?? [];
 $userId = current_user_id();
 $houseId = current_house_id();
+if ($role === ROLE_SENIOR_HOUSEPARENT) {
+    flash('error', 'Senior Houseparents cannot create exeat requests.');
+    redirect(url('views/exeat/index.php'));
+}
 $isStudent = $role === ROLE_STUDENT;
-$staffRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT];
+$staffRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS];
 $canCreateForStudent = in_array($role, $staffRoles, true);
 $service = new ExeatService();
 $studentProfile = $isStudent ? $service->studentForUser($user) : null;
@@ -124,7 +128,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($exeatType !== 'vacation') {
         flash('success', $result['message']);
     }
-    if ($result['success']) {
+    $deferExternalSms = $result['success']
+        && strtolower((string) $exeatType) === 'external'
+        && in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
+    if ($deferExternalSms) {
+        flash('info', 'External exeat submitted for Senior Houseparent approval. The parent/guardian will be notified when it is marked departed.');
+    }
+
+    if ($result['success'] && !$deferExternalSms) {
         // Send SMS notification to parent/guardian
         $guardianPhone = sanitize($_POST['guardianPhone'] ?? $requestStudent['guardianPhone'] ?? '');
         $appConfig = app_config();

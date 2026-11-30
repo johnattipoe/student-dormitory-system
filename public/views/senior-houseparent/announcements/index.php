@@ -16,6 +16,7 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\FirebaseService;
+use App\Services\UserService;
 
 $role = current_role();
 $allRecords = FirebaseService::getInstance()->getCollection('announcements', [], 500);
@@ -98,6 +99,29 @@ $filtered = array_values(array_filter($announcements, function ($item) use ($sea
     }
     return true;
 }));
+
+$authorIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $announcement): string => trim((string) ($announcement['createdBy'] ?? '')),
+    $filtered
+))));
+try {
+    foreach ((new UserService())->forIds($authorIds) as $user) {
+        $userId = trim((string) ($user['id'] ?? ''));
+        if ($userId === '') {
+            continue;
+        }
+        $name = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? ''))));
+        if ($name === '') {
+            $name = $user['displayName'] ?? $user['username'] ?? $user['email'] ?? '';
+        }
+        if ($name !== '') {
+            $roleLabel = !empty($user['role']) ? ' (' . ucfirst(str_replace(['_', '-'], ' ', (string) $user['role'])) . ')' : '';
+            $userMap[$userId] = $name . $roleLabel;
+        }
+    }
+} catch (\Throwable $e) {
+    error_log('Announcement author batch lookup failed: ' . get_class($e));
+}
 
 $publishedCount = count(array_filter($announcements, fn($a) => ($a['status'] ?? 'published') === 'published'));
 $urgentCount = count(array_filter($announcements, fn($a) => !empty($a['isUrgent'])));

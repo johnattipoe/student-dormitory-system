@@ -18,11 +18,10 @@ use App\Services\IncidentService;
 
 $pageTitle = 'Incident Reports';
 $incidentService = new IncidentService();
-$allIncidents = $incidentService->all();
+$totalCount = $incidentService->count();
 $openCount = $incidentService->openCount();
-$resolvedCount = count(array_filter($allIncidents, fn($i) => ($i['status'] ?? '') !== 'open'));
-$highPriorityCount = count(array_filter($allIncidents, fn($i) => in_array(strtolower((string)($i['priority'] ?? '')), ['high', 'critical', 'urgent'], true)));
-$totalCount = count($allIncidents);
+$resolvedCount = max(0, $totalCount - $openCount);
+$highPriorityCount = $incidentService->highPriorityCount();
 
 $navItems = [
     ['icon' => 'bi-speedometer2', 'label' => 'Dashboard', 'href' => url('views/admin/dashboard.php')],

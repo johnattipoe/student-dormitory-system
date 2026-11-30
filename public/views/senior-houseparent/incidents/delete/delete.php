@@ -19,9 +19,8 @@ use App\Services\IncidentService;
 use App\Services\FirebaseService;
 
 $id = sanitize($_GET['id'] ?? $_POST['id'] ?? '');
-$houseId = current_user()['houseId'] ?? null;
 $service = new IncidentService();
-$incident = $service->findForHouse($id, $houseId);
+$incident = $service->find($id);
 
 if (!$incident) {
     flash('error', 'Incident not found.');

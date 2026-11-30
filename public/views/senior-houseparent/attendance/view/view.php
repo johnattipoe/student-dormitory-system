@@ -22,8 +22,7 @@ use App\Services\UserService;
 use App\Services\FirebaseService;
 
 $id = sanitize($_GET['id'] ?? '');
-$houseId = current_user()['houseId'] ?? null;
-$entry = AttendanceService::findByHouse($id, $houseId);
+$entry = AttendanceService::find($id);
 
 if (!$entry) {
     flash('error', 'Attendance record not found.');

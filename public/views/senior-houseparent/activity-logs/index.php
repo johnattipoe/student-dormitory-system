@@ -17,76 +17,16 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\FirebaseService;
 use App\Services\StudentService;
-use App\Services\RoomService;
-use App\Services\HouseService;
 
 $pageTitle = 'Activity Logs & Audit Trail';
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'All Houses';
 
-// Collect all student and room IDs for strict house scoping
-$houseStudents = StudentService::all($houseId);
-$houseStudentIds = [];
-foreach ($houseStudents as $st) {
-    foreach ([$st['id'] ?? null, $st['studentId'] ?? null, $st['admissionNo'] ?? null, $st['userId'] ?? null, $st['uid'] ?? null] as $key) {
-        if ($key !== null && (string) $key !== '') {
-            $houseStudentIds[(string) $key] = true;
-        }
-    }
-}
-
-$houseRooms = RoomService::all($houseId);
-$houseRoomIds = [];
-foreach ($houseRooms as $rm) {
-    if (!empty($rm['id'])) {
-        $houseRoomIds[(string) $rm['id']] = true;
-    }
-}
-
-$currUser = current_user();
-$currUserIds = array_filter([(string) ($currUser['uid'] ?? ''), (string) ($currUser['id'] ?? '')]);
+$houseStudents = StudentService::all();
 
 // Fetch raw logs
 $firebase = FirebaseService::getInstance();
 $allLogs = $firebase->getCollection(COL_ACTIVITY_LOGS, [], 500);
-
-// Filter strictly to the assigned house or general dorm activities
-$logs = array_values(array_filter($allLogs, function ($log) use ($houseId, $houseStudentIds, $currUserIds, $houseRoomIds) {
-    // Direct houseId match
-    if (!empty($log['houseId']) && (string) $log['houseId'] === $houseId) {
-        return true;
-    }
-    if (!empty($log['house_id']) && (string) $log['house_id'] === $houseId) {
-        return true;
-    }
-
-    // Action performed by current Senior Houseparent
-    foreach (['userId', 'user_id', 'user', 'performedBy', 'actorId', 'actor'] as $k) {
-        $actorId = (string) ($log[$k] ?? '');
-        if ($actorId !== '' && in_array($actorId, $currUserIds, true)) {
-            return true;
-        }
-    }
-
-    // Subject is a student in this house
-    foreach (['studentId', 'student_id', 'targetId', 'target_id', 'userId', 'user_id'] as $k) {
-        $targetId = (string) ($log[$k] ?? '');
-        if ($targetId !== '' && isset($houseStudentIds[$targetId])) {
-            return true;
-        }
-    }
-
-    // Subject is a room in this house
-    foreach (['roomId', 'room_id', 'bedId', 'bed_id'] as $k) {
-        $roomId = (string) ($log[$k] ?? '');
-        if ($roomId !== '' && isset($houseRoomIds[$roomId])) {
-            return true;
-        }
-    }
-
-    return false;
-}));
+$logs = $allLogs;
 
 // Sort newest logs first
 usort($logs, function ($a, $b) {

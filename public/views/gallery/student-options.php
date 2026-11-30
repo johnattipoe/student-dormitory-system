@@ -33,7 +33,7 @@ if ($role === ROLE_HOUSE_MASTER || $role === ROLE_HOUSE_MISTRESS) {
 }
 
 $students = $houseId !== ''
-    ? StudentService::all($houseId)
+    ? StudentService::forHouse($houseId)
     : (($role === ROLE_ADMIN || $role === ROLE_SENIOR_HOUSEPARENT) ? StudentService::all() : []);
 
 $options = [];

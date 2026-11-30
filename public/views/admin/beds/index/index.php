@@ -30,14 +30,13 @@ $roomMap = [];
 foreach ($houses as $house) $houseMap[(string) ($house['id'] ?? '')] = (string) ($house['name'] ?? $house['id'] ?? '');
 foreach ($rooms as $room) $roomMap[(string) ($room['id'] ?? '')] = $room;
 $studentMap = [];
-foreach ($allBeds as $bed) {
-    $studentId = trim((string) ($bed['studentId'] ?? ''));
-    if ($studentId === '' || array_key_exists($studentId, $studentMap)) {
-        continue;
-    }
-
-    $student = StudentService::find($studentId);
-    if ($student !== null) {
+$bedStudentIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $bed): string => trim((string) ($bed['studentId'] ?? '')),
+    $allBeds
+))));
+foreach (StudentService::forIds($bedStudentIds) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
         $studentMap[$studentId] = $student;
     }
 }

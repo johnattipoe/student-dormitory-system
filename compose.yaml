@@ -1,4 +1,37 @@
 services:
+  api:
+    build:
+      context: ./services/fastapi
+    restart: unless-stopped
+    expose:
+      - "8001"
+    environment:
+      FASTAPI_APP_NAME: ${FASTAPI_APP_NAME:-Student Dormitory API}
+      FASTAPI_ENVIRONMENT: ${FASTAPI_ENVIRONMENT:-development}
+      FASTAPI_DEBUG: ${FASTAPI_DEBUG:-false}
+      FASTAPI_HOST: 0.0.0.0
+      FASTAPI_PORT: 8001
+      FASTAPI_REQUIRE_AUTH: "true"
+      FASTAPI_API_TOKEN: ${FASTAPI_API_TOKEN:-}
+      FASTAPI_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CREDENTIALS: ${FIREBASE_CREDENTIALS:-}
+      FIREBASE_CREDENTIALS_BASE64: ${FIREBASE_CREDENTIALS_BASE64:-}
+      FIREBASE_CREDENTIALS_DIR: /credentials
+    volumes:
+      - ./credentials:/credentials:ro
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5173:80"
+    environment:
+      FASTAPI_API_TOKEN: ${FASTAPI_API_TOKEN:?Set FASTAPI_API_TOKEN in .env}
+    depends_on:
+      - api
+
   redis:
     image: redis:7-alpine
     container_name: student-dormitory-redis

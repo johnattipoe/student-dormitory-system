@@ -16,7 +16,6 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\AttendanceService;
-use App\Services\HouseService;
 use App\Services\RoomService;
 use App\Services\StudentService;
 use App\Services\UserService;
@@ -28,18 +27,16 @@ if (is_array($profile)) {
     $user = array_merge($user, $profile);
 }
 
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'School-wide';
 $userName = trim((string) ($user['name'] ?? 'Senior Houseparent')) ?: 'Senior Houseparent';
 $userRoleKey = (string) ($user['role'] ?? ROLE_SENIOR_HOUSEPARENT);
 $userRole = $userRoleKey === ROLE_SENIOR_HOUSEPARENT ? 'Senior Houseparent' : ucwords(str_replace('_', ' ', $userRoleKey));
 $nameParts = preg_split('/\s+/', $userName, -1, PREG_SPLIT_NO_EMPTY);
 $initials = strtoupper(substr($nameParts[0] ?? 'S', 0, 1) . (count($nameParts) > 1 ? substr($nameParts[count($nameParts) - 1], 0, 1) : 'H'));
 
-$studentCount = $houseId !== '' ? StudentService::count($houseId) : 0;
-$roomStats = $houseId !== '' ? RoomService::occupancyStats($houseId) : ['rooms' => 0, 'capacity' => 0, 'occupied' => 0, 'vacant' => 0, 'occupancyRate' => 0];
-$attendanceSummary = $houseId !== '' ? AttendanceService::summary(date('Y-m-d'), $houseId) : ['present' => 0, 'absent' => 0, 'total' => 0];
+$studentCount = StudentService::count();
+$roomStats = RoomService::occupancyStats();
+$attendanceSummary = AttendanceService::summary(date('Y-m-d'));
 
 $pageTitle = 'Senior Houseparent Profile';
 $navItems = [
@@ -89,9 +86,9 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         <div class="row g-3 mb-4">
             <div class="col-sm-6 col-xl-3">
                 <div class="card stat-card p-3 h-100">
-                    <small class="text-muted">Assigned Students</small>
+                    <small class="text-muted">Total Students</small>
                     <strong class="fs-2 text-primary my-1"><?= e((string) $studentCount) ?></strong>
-                    <span class="small text-muted">Enrolled in <?= e($houseName) ?></span>
+                    <span class="small text-muted">Across all houses</span>
                 </div>
             </div>
             <div class="col-sm-6 col-xl-3">
@@ -151,21 +148,15 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
             <div class="col-lg-6">
                 <div class="card stat-card p-4 h-100">
                     <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
-                        <h6 class="mb-0 fw-bold"><i class="bi bi-building me-2 text-primary"></i> House Management Assignment</h6>
+                        <h6 class="mb-0 fw-bold"><i class="bi bi-building me-2 text-primary"></i> School-wide Dormitory Oversight</h6>
                         <a href="<?= url('views/senior-houseparent/profile/house/house.php') ?>" class="small text-decoration-none">View Team</a>
                     </div>
                     <dl class="row mb-0">
-                        <dt class="col-sm-4 text-muted">Assigned Dormitory</dt>
+                        <dt class="col-sm-4 text-muted">Coverage</dt>
                         <dd class="col-sm-8"><strong><?= e($houseName) ?></strong></dd>
 
                         <dt class="col-sm-4 text-muted">Role Authority</dt>
                         <dd class="col-sm-8"><span class="badge bg-primary-subtle text-primary border"><?= e($userRole) ?></span></dd>
-
-                        <dt class="col-sm-4 text-muted">Gender / Type</dt>
-                        <dd class="col-sm-8"><?= e(ucfirst((string)($house['gender'] ?? $house['type'] ?? 'General Dormitory'))) ?></dd>
-
-                        <dt class="col-sm-4 text-muted">Building Block</dt>
-                        <dd class="col-sm-8"><?= e($house['block'] ?? $house['location'] ?? 'Main Campus') ?></dd>
 
                         <dt class="col-sm-4 text-muted">System User ID</dt>
                         <dd class="col-sm-8"><code class="small"><?= e($userId ?: '—') ?></code></dd>
@@ -235,7 +226,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         <div class="col-md-6"><label class="form-label" for="seniorProfileAltPhone">Alternative / Emergency Phone</label><input id="seniorProfileAltPhone" name="altPhone" class="form-control" value="<?= e($user['altPhone'] ?? $user['emergencyPhone'] ?? '') ?>"></div>
                         <div class="col-md-6"><label class="form-label" for="seniorProfileOffice">Office Location / Room</label><input id="seniorProfileOffice" name="officeRoom" class="form-control" value="<?= e($user['officeRoom'] ?? 'Senior Houseparent Office') ?>"></div>
                         <div class="col-md-6"><label class="form-label" for="seniorProfileHours">Available Office Hours</label><input id="seniorProfileHours" name="officeHours" class="form-control" value="<?= e($user['officeHours'] ?? 'Monday – Friday (8:00 AM – 5:00 PM)') ?>"></div>
-                        <div class="col-md-6"><label class="form-label" for="seniorProfileHouse">Assigned House</label><input id="seniorProfileHouse" class="form-control bg-light" value="<?= e($houseName) ?>" disabled readonly></div>
+                        <div class="col-md-6"><label class="form-label" for="seniorProfileHouse">Dormitory Coverage</label><input id="seniorProfileHouse" class="form-control bg-light" value="<?= e($houseName) ?>" disabled readonly></div>
                         <div class="col-md-6"><label class="form-label" for="seniorProfileRole">System Role</label><input id="seniorProfileRole" class="form-control bg-light" value="Senior Houseparent" disabled readonly></div>
                         <div class="col-12"><label class="form-label" for="seniorProfileBio">Bio & Operational Notes</label><textarea id="seniorProfileBio" name="bio" class="form-control" rows="3"><?= e($user['bio'] ?? '') ?></textarea></div>
                     </div>

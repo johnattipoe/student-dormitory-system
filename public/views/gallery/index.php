@@ -48,8 +48,11 @@ $searchTermNormalized = strtolower(trim((string) $searchTerm));
 if ($isHouseScopedRole) {
     $selectedHouseId = (string) ($currentHouseId ?? '');
     if ($selectedStudentId !== '' && !$houseScopeUnavailable) {
-        $selectedStudent = StudentService::find($selectedStudentId) ?? [];
-        if ((string) ($selectedStudent['houseId'] ?? '') !== $selectedHouseId) {
+        $visibleStudentIds = array_fill_keys(array_map(
+            static fn(array $student): string => (string) ($student['id'] ?? ''),
+            StudentService::forHouse($selectedHouseId)
+        ), true);
+        if (!isset($visibleStudentIds[$selectedStudentId])) {
             $selectedStudentId = '';
         }
     } elseif ($houseScopeUnavailable) {
@@ -76,6 +79,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_student_photo'
 
     if ($uploadError === null && ($houseId === '' || $studentId === '')) {
         $uploadError = 'Please select a house and a student before uploading.';
+    }
+
+    if ($uploadError === null && !isset($houses[$houseId])) {
+        $uploadError = 'Please select a valid house.';
+    }
+
+    $student = null;
+    if ($uploadError === null) {
+        try {
+            foreach (StudentService::forHouse($houseId) as $houseStudent) {
+                if ((string) ($houseStudent['id'] ?? '') === $studentId) {
+                    $student = $houseStudent;
+                    break;
+                }
+            }
+            if ($student === null) {
+                $uploadError = 'The selected student does not belong to the selected house.';
+            }
+        } catch (Throwable $e) {
+            error_log('Gallery student validation failed: ' . $e->getMessage());
+            $uploadError = 'The selected student could not be verified. Please try again.';
+        }
     }
 
     if ($uploadError === null && (!$photo || empty($photo['name']))) {
@@ -113,8 +138,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_student_photo'
         $uploadStage = 'storage upload';
         try {
             $firebase->uploadStorageFile((string) $photo['tmp_name'], $storageObject, $mimeType);
-            $uploadStage = 'student lookup';
-            $student = StudentService::find($studentId) ?? [];
             $studentName = trim((($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? '')));
             $metadata = [
                 'studentId' => $studentId,
@@ -237,8 +260,8 @@ usort($gallery, static function ($a, $b) {
     return strcmp(($b['uploadedAt'] ?? ''), ($a['uploadedAt'] ?? ''));
 });
 
-$studentOptionsUrl = url('views/gallery/student-options.php?houseId=' . urlencode($selectedHouseId));
 $galleryStudentOptionsEndpoint = url('views/gallery/student-options.php');
+$pageScripts[] = 'gallery.js';
 if ($role === ROLE_ADMIN) {
     $pageScripts[] = 'admin.js';
 } elseif ($role === ROLE_HOUSE_MASTER || $role === ROLE_HOUSE_MISTRESS) {
@@ -280,11 +303,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         <div class="col-md-3">
                             <label class="form-label fw-semibold">Student</label>
                             <select name="studentId" class="form-select"
-                                <?php if ($role === ROLE_ADMIN): ?>
-                                    data-admin-student-options="<?= e($studentOptionsUrl) ?>"
-                                <?php else: ?>
-                                    data-house-student-options="<?= e($studentOptionsUrl) ?>"
-                                <?php endif; ?>
+                                data-gallery-student-options="<?= e($galleryStudentOptionsEndpoint) ?>"
                                 data-selected-id="<?= e($selectedStudentId) ?>"
                                 data-placeholder="All students">
                                 <option value="">All students</option>
@@ -295,7 +314,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         </div>
                         <div class="col-md-3">
                             <label class="form-label fw-semibold">Select House</label>
-                            <select name="houseId" class="form-select">
+                            <select name="houseId" class="form-select" data-gallery-house-select>
                                 <option value="">All houses</option>
                                 <?php foreach ($houses as $houseId => $houseName): ?>
                                     <?php if ($isHouseScopedRole) {
@@ -325,7 +344,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         <div class="row g-3">
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold">House</label>
-                                <select name="houseId" class="form-select" required>
+                                <select name="houseId" class="form-select" data-gallery-house-select required>
                                     <option value="">Select house</option>
                                     <?php foreach ($houses as $houseId => $houseName): ?>
                                         <?php if ($role === ROLE_HOUSE_MASTER || $role === ROLE_HOUSE_MISTRESS) {
@@ -339,6 +358,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                 <label class="form-label fw-semibold">Student</label>
                                 <select name="studentId" class="form-select" required
                                     data-gallery-student-options="<?= e($galleryStudentOptionsEndpoint) ?>"
+                                    data-gallery-require-house="true"
                                     data-placeholder="Select student">
                                     <option value="">Select house first</option>
                                 </select>
@@ -462,6 +482,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                                             <label for="gallery-student-<?= e($modalId) ?>" class="form-label fw-semibold">Student</label>
                                                             <select id="gallery-student-<?= e($modalId) ?>" name="studentId" class="form-select" required
                                                                 data-gallery-student-options="<?= e($galleryStudentOptionsEndpoint) ?>"
+                                                                data-gallery-preserve-selected="true"
                                                                 data-selected-id="<?= e($item['studentId']) ?>"
                                                                 data-selected-label="<?= e($item['studentName']) ?>"
                                                                 data-placeholder="Select student">
@@ -511,106 +532,5 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         </div>
     </div>
 </div>
-
-<script>
-(function () {
-    const selects = Array.from(document.querySelectorAll('select[data-gallery-student-options]'));
-    const requests = new Map();
-
-    function loadOptions(select) {
-        if (select.dataset.sdsStudentsLoaded === 'true' || select.dataset.sdsStudentsLoading === 'true') {
-            return;
-        }
-
-        const form = select.form;
-        const houseSelect = form ? form.querySelector('select[name="houseId"]') : null;
-        const endpoint = new URL(select.dataset.galleryStudentOptions, window.location.href);
-        if (houseSelect && houseSelect.value) {
-            endpoint.searchParams.set('houseId', houseSelect.value);
-        } else {
-            endpoint.searchParams.delete('houseId');
-        }
-
-        const selectedId = select.dataset.selectedId || select.value;
-        const selectedLabel = select.dataset.selectedLabel || select.selectedOptions[0]?.textContent || '';
-        const requestVersion = String(Number(select.dataset.sdsStudentRequestVersion || 0) + 1);
-        select.dataset.sdsStudentRequestVersion = requestVersion;
-        select.dataset.sdsStudentsLoading = 'true';
-        select.disabled = true;
-
-        let request = requests.get(endpoint.href);
-        if (!request) {
-            request = fetch(endpoint.href, {
-                credentials: 'same-origin',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            })
-                .then(function (response) {
-                    if (!response.ok) throw new Error('Student options request failed (HTTP ' + response.status + ').');
-                    return response.json();
-                })
-                .then(function (response) {
-                    if (!response.success || !Array.isArray(response.students)) {
-                        throw new Error(response.message || 'Student options response was invalid.');
-                    }
-                    return response.students;
-                });
-            requests.set(endpoint.href, request);
-            request.catch(function () { requests.delete(endpoint.href); });
-        }
-
-        request
-            .then(function (students) {
-                if (select.dataset.sdsStudentRequestVersion !== requestVersion) return;
-
-                select.replaceChildren(new Option(select.dataset.placeholder || 'Select student', ''));
-                if (selectedId && !students.some(function (student) { return String(student.id) === selectedId; })) {
-                    select.add(new Option(selectedLabel || selectedId, selectedId));
-                }
-                students.forEach(function (student) {
-                    select.add(new Option(student.label, student.id));
-                });
-                if (!students.length && !selectedId) {
-                    select.add(new Option('No students available', '', true, true));
-                }
-                select.value = selectedId;
-                select.dataset.sdsStudentsLoaded = 'true';
-            })
-            .catch(function (error) {
-                if (select.dataset.sdsStudentRequestVersion !== requestVersion) return;
-                console.error('Unable to load gallery student options:', error);
-                if (window.SDS && typeof window.SDS.toast === 'function') {
-                    window.SDS.toast('error', 'Student options could not be loaded. Please try again.');
-                }
-            })
-            .finally(function () {
-                if (select.dataset.sdsStudentRequestVersion !== requestVersion) return;
-                select.dataset.sdsStudentsLoading = 'false';
-                select.disabled = false;
-            });
-    }
-
-    selects.forEach(function (select) {
-        const form = select.form;
-        const houseSelect = form ? form.querySelector('select[name="houseId"]') : null;
-        if (houseSelect) {
-            houseSelect.addEventListener('change', function () {
-                select.dataset.sdsStudentRequestVersion = String(Number(select.dataset.sdsStudentRequestVersion || 0) + 1);
-                select.dataset.sdsStudentsLoaded = 'false';
-                select.dataset.sdsStudentsLoading = 'false';
-                select.dataset.selectedId = '';
-                select.dataset.selectedLabel = '';
-                select.replaceChildren(new Option(select.dataset.placeholder || 'Select student', ''));
-                select.disabled = false;
-            });
-        }
-
-        select.addEventListener('focus', function () { loadOptions(select); });
-        const modal = select.closest('.modal');
-        if (modal) {
-            modal.addEventListener('show.bs.modal', function () { loadOptions(select); });
-        }
-    });
-})();
-</script>
 
 <?php require APP_ROOT . '/app/views/components/footer/footer.php'; ?>

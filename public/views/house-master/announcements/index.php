@@ -17,6 +17,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\FirebaseService; 
 use App\Services\HouseService;
 use App\Services\NotificationService;
+use App\Services\UserService;
 
 $role = current_role(); 
 $currentUser = current_user() ?? [];
@@ -200,6 +201,35 @@ $announcements = array_values(array_filter($records, static function (array $ite
     }
     return $audience === 'role' && (string) ($item['targetRole'] ?? '') === $role;
 })); 
+
+$authorIds = array_values(array_unique(array_filter(array_map(
+    static function (array $announcement): string {
+        $authorName = (string) ($announcement['createdByName'] ?? '');
+        if ($authorName !== '' && $authorName !== 'default-admin' && !str_starts_with($authorName, 'Staff/User')) {
+            return '';
+        }
+        return trim((string) ($announcement['createdBy'] ?? ''));
+    },
+    $announcements
+))));
+try {
+    foreach ((new UserService())->forIds($authorIds) as $user) {
+        $userId = trim((string) ($user['id'] ?? ''));
+        if ($userId === '') {
+            continue;
+        }
+        $name = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? ''))));
+        if ($name === '') {
+            $name = $user['displayName'] ?? $user['username'] ?? $user['email'] ?? '';
+        }
+        if ($name !== '') {
+            $roleLabel = !empty($user['role']) ? ' (' . ucfirst(str_replace(['_', '-'], ' ', (string) $user['role'])) . ')' : '';
+            $userMap[$userId] = $name . $roleLabel;
+        }
+    }
+} catch (\Throwable $e) {
+    error_log('Announcement author batch lookup failed: ' . get_class($e));
+}
 
 usort( 
     $announcements, 

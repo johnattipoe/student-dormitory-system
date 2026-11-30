@@ -19,9 +19,8 @@ use App\Services\VisitorService;
 use App\Services\StudentService;
 
 $id = sanitize($_GET['id'] ?? '');
-$houseId = current_user()['houseId'] ?? null;
 $service = new VisitorService();
-$visitor = $service->findForHouse($id, $houseId);
+$visitor = $service->find($id);
 
 if (!$visitor) {
     flash('error', 'Visitor record not found.');

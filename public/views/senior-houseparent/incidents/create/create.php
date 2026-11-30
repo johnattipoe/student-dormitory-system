@@ -23,9 +23,8 @@ use App\Services\FirebaseService;
 $user = current_user() ?? [];
 $userId = current_user_id();
 $userName = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? '')))) ?: 'Senior Houseparent';
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseId = null;
+$houseName = 'School-wide';
 
 $errors = [];
 
@@ -48,12 +47,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $student = $studentId !== '' ? StudentService::find($studentId) : null;
-    if ($studentId !== '' && (!$student || (string) ($student['houseId'] ?? '') !== $houseId)) {
-        $errors['studentId'] = 'Select a student assigned to your house.';
+    if ($studentId !== '' && !$student) {
+        $errors['studentId'] = 'Select a valid student.';
     }
 
     if (empty($errors)) {
         $studentName = trim((string) ($student['firstName'] ?? '') . ' ' . (string) ($student['lastName'] ?? ''));
+        $houseId = (string) ($student['houseId'] ?? '');
+        $house = $houseId !== '' ? HouseService::find($houseId) : null;
+        $houseName = $house['name'] ?? ($houseId !== '' ? $houseId : 'School-wide');
 
         $incidentData = [
             'title' => $title,
@@ -63,7 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'priority' => $priority,
             'type' => $incidentType,
             'location' => $location,
-            'houseId' => $houseId,
+            'houseId' => $houseId !== '' ? $houseId : null,
             'houseName' => $houseName,
             'status' => 'open',
             'reportedBy' => $userId,
@@ -80,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'action' => 'Disciplinary Incident: ' . $title,
                 'type' => 'incident_report',
                 'details' => 'Reported incident for ' . $studentName . ' (' . $title . ') — Priority: ' . ucfirst($priority),
-                'houseId' => $houseId,
+                'houseId' => $houseId !== '' ? $houseId : null,
                 'houseName' => $houseName,
                 'studentId' => $studentId,
                 'studentName' => $studentName,

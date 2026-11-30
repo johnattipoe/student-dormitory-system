@@ -10,8 +10,11 @@ from dotenv import load_dotenv
 from google.cloud import firestore
 from google.cloud.firestore_v1 import aggregation
 
-ROOT = Path(__file__).resolve().parents[3]
-load_dotenv(ROOT / ".env", override=False)
+SERVICE_ROOT = Path(__file__).resolve().parents[1]
+SOURCE_PATH = Path(__file__).resolve()
+REPOSITORY_ROOT = next((parent for parent in SOURCE_PATH.parents if (parent / "composer.json").is_file()), SERVICE_ROOT)
+ROOT = REPOSITORY_ROOT
+load_dotenv(Path(os.getenv("FASTAPI_ENV_FILE", ROOT / ".env")), override=False)
 
 FIRESTORE_STREAM_TIMEOUT_SECONDS = 3
 
@@ -22,20 +25,25 @@ def _credential_candidates() -> list[Path]:
     env_path = os.getenv("FIREBASE_CREDENTIALS")
     if env_path:
         candidate = Path(env_path)
-        candidates.append(candidate if candidate.is_absolute() else ROOT / candidate)
+        if candidate.is_absolute():
+            candidates.append(candidate)
+        else:
+            candidates.extend((ROOT / candidate, SERVICE_ROOT / candidate))
 
     env_base64 = os.getenv("FIREBASE_CREDENTIALS_BASE64")
     if env_base64:
         decoded = base64.b64decode(env_base64)
-        temp_path = ROOT / ".tmp" / "firebase-service-account.json"
+        temp_path = Path(os.getenv("FASTAPI_TEMP_DIR", ROOT / ".tmp")) / "firebase-service-account.json"
         temp_path.parent.mkdir(parents=True, exist_ok=True)
         temp_path.write_bytes(decoded)
         candidates.append(temp_path)
 
-    known_file = ROOT / "credentials" / "dormitory-monitoring-sys-d3cc7-firebase-adminsdk-fbsvc-93ae0c0e5c.json"
+    credential_dir = Path(os.getenv("FIREBASE_CREDENTIALS_DIR", ROOT / "credentials"))
+    known_file = credential_dir / "dormitory-monitoring-sys-d3cc7-firebase-adminsdk-fbsvc-93ae0c0e5c.json"
     candidates.extend([
         known_file,
-        ROOT / "credentials" / "firebase-service-account.json",
+        credential_dir / "firebase-service-account.json",
+        SERVICE_ROOT / "credentials" / "firebase-service-account.json",
     ])
 
     deduped: list[Path] = []

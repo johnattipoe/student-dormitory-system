@@ -16,7 +16,6 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\UserService;
-use App\Services\HouseService;
 
 $user = current_user() ?? [];
 $userId = current_user_id();
@@ -26,9 +25,7 @@ if (is_array($profile)) {
     $user = array_merge($user, $profile);
 }
 
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'School-wide';
 
 $errors = [];
 
@@ -137,7 +134,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 </div>
 
                 <div class="col-md-6">
-                    <label class="form-label fw-bold" for="house">Assigned Dormitory House</label>
+                    <label class="form-label fw-bold" for="house">Dormitory Coverage</label>
                     <input class="form-control bg-light" id="house" value="<?= e($houseName) ?>" disabled readonly>
                 </div>
 

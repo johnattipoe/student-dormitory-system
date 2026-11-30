@@ -95,6 +95,13 @@ foreach ($attendanceFiltered as $record) {
 }
 arsort($absencesByStudent);
 $topOffenders = array_slice($absencesByStudent, 0, 5);
+$topOffenderStudents = [];
+foreach (StudentService::forIds(array_map('strval', array_keys($topOffenders))) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
+        $topOffenderStudents[$studentId] = $student;
+    }
+}
 
 // Incidents by type
 $incidentsByType = [];
@@ -305,7 +312,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                             <tbody>
                                 <?php if (!empty($topOffenders)): ?>
                                     <?php foreach ($topOffenders as $sId => $count): ?>
-                                        <?php $student = StudentService::find($sId); ?>
+                                        <?php $student = $topOffenderStudents[(string) $sId] ?? []; ?>
                                         <tr>
                                             <td><?= e($student['firstName'] ?? '') . ' ' . e($student['lastName'] ?? '') ?></td>
                                             <td class="text-end"><span class="badge bg-danger"><?= e($count) ?></span></td>

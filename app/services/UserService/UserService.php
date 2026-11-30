@@ -21,6 +21,38 @@ class UserService
         return $this->firebase->getCollection($this->collection, [], $limit);
     }
 
+    public function forIds(array $userIds, int $limit = 150): array
+    {
+        $limit = max(1, min(150, $limit));
+        $userIds = array_values(array_unique(array_filter(array_map(
+            static fn($userId): string => trim((string) $userId),
+            $userIds
+        ))));
+        $usersById = [];
+
+        foreach (array_chunk($userIds, 30) as $userIdBatch) {
+            $remainingLimit = $limit - count($usersById);
+            if ($remainingLimit <= 0) {
+                break;
+            }
+
+            foreach ($this->firebase->getCollection(
+                $this->collection,
+                [['__name__', 'in', $userIdBatch]],
+                $remainingLimit,
+                0,
+                false
+            ) as $user) {
+                $id = (string) ($user['id'] ?? '');
+                if ($id !== '') {
+                    $usersById[$id] = $user;
+                }
+            }
+        }
+
+        return array_values($usersById);
+    }
+
     /**
      * Get one user.
      */
@@ -109,20 +141,14 @@ class UserService
                 }
             }
 
-            // Try FirebaseAuthService signup (REST API)
-            $createdViaAuth = false;
-            try {
-                $signup = FirebaseAuthService::signUp($email, $password);
-                if ($signup && isset($signup['uid'])) {
-                    $uid = $signup['uid'];
-                    $createdViaAuth = true;
-                } else {
-                    // generate a local UID
-                    $uid = 'local-' . bin2hex(random_bytes(8));
-                }
-            } catch (\Throwable $e) {
-                $uid = 'local-' . bin2hex(random_bytes(8));
+            $signup = FirebaseAuthService::signUp($email, $password);
+            if (!$signup || empty($signup['uid'])) {
+                return [
+                    'success' => false,
+                    'message' => 'Firebase Authentication could not create this account. Check its configuration and whether the email is already registered.',
+                ];
             }
+            $uid = $signup['uid'];
 
             // Write to Firestore (required, no fallback)
             $emailVerified = array_key_exists('emailVerified', $data)
@@ -138,8 +164,8 @@ class UserService
                     'role' => $role,
                     'houseId' => $data['houseId'] ?? null,
                     'status' => $data['status'] ?? 'active',
-                    'auth_created' => $createdViaAuth,
-                    'temp_password' => $createdViaAuth ? null : $password,
+                    'auth_created' => true,
+                    'temp_password' => null,
                     'emailVerified' => $emailVerified,
                 ], static fn($value) => $value !== null),
                 $uid

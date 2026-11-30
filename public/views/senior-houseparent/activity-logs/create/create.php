@@ -16,18 +16,17 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\FirebaseService;
-use App\Services\HouseService;
 use App\Services\StudentService;
+use App\Services\HouseService;
 use App\Services\RoomService;
 
 $user = current_user() ?? [];
 $userId = current_user_id();
 $userName = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? '')))) ?: 'Senior Houseparent';
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseId = null;
+$houseName = 'School-wide';
 
-$rooms = RoomService::all($houseId);
+$rooms = RoomService::all();
 
 $errors = [];
 
@@ -48,24 +47,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $student = null;
     if ($studentId !== '') {
         $student = StudentService::find($studentId);
-        if ($houseId === '' || !$student || (string) ($student['houseId'] ?? '') !== $houseId) {
-            $errors['studentId'] = 'Select a student assigned to your house.';
+        if (!$student) {
+            $errors['studentId'] = 'Select a valid student.';
         }
+    }
+
+    $room = null;
+    if ($roomId !== '') {
+        $room = RoomService::find($roomId);
+        if (!$room) {
+            $errors['roomId'] = 'Select a valid room.';
+        }
+    }
+
+    $studentHouseId = (string) ($student['houseId'] ?? '');
+    $roomHouseId = (string) ($room['houseId'] ?? '');
+    if ($student && $room && $studentHouseId !== $roomHouseId) {
+        $errors['roomId'] = 'The selected room does not belong to the selected student’s house.';
     }
 
     if (empty($errors)) {
         try {
             $studentName = trim((string) ($student['firstName'] ?? '') . ' ' . (string) ($student['lastName'] ?? ''));
-
-            $roomNumber = '';
-            if ($roomId !== '') {
-                foreach ($rooms as $rm) {
-                    if ((string)($rm['id'] ?? '') === $roomId) {
-                        $roomNumber = (string)($rm['roomNumber'] ?? $rm['name'] ?? '');
-                        break;
-                    }
-                }
-            }
+            $houseId = $studentHouseId !== '' ? $studentHouseId : ($roomHouseId !== '' ? $roomHouseId : null);
+            $house = $houseId !== null ? HouseService::find($houseId) : null;
+            $houseName = $house['name'] ?? ($houseId ?? 'School-wide');
+            $roomNumber = (string) ($room['roomNumber'] ?? $room['name'] ?? '');
 
             $logEntry = [
                 'event' => $event,
@@ -163,9 +170,9 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         name="studentId"
                         data-house-student-options="<?= e(url('views/house-student-options.php')) ?>"
                         data-selected-id="<?= e($_POST['studentId'] ?? '') ?>"
-                        data-placeholder="— None / General House Event —"
+                        data-placeholder="— None / School-wide Event —"
                     >
-                        <option value="">— None / General House Event —</option>
+                        <option value="">— None / School-wide Event —</option>
                         <?php if (!empty($_POST['studentId'])): ?>
                             <option value="<?= e($_POST['studentId']) ?>" selected>Selected student</option>
                         <?php endif; ?>
@@ -178,7 +185,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 <div class="col-md-6">
                     <label class="form-label fw-bold" for="roomId">Involved Room (Optional)</label>
                     <select class="form-select" id="roomId" name="roomId">
-                        <option value="">— None / Entire House —</option>
+                        <option value="">— None / School-wide Event —</option>
                         <?php foreach ($rooms as $rm): ?>
                             <option value="<?= e($rm['id'] ?? '') ?>" <?= ($_POST['roomId'] ?? '') === ($rm['id'] ?? '') ? 'selected' : '' ?>>
                                 Room <?= e($rm['roomNumber'] ?? $rm['name'] ?? 'Room') ?> (<?= e(ucfirst((string)($rm['type'] ?? 'Standard'))) ?>)

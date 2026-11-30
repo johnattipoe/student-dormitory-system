@@ -17,7 +17,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\RoomService;
 
-$houseId = current_user()['houseId'] ?? null;
+$houseId = null;
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $limit = max(1, min(150, (int) ($_GET['limit'] ?? app_config()['pagination_per_page'] ?? 25)));
 $allRooms = RoomService::all($houseId);

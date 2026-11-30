@@ -19,15 +19,15 @@ use App\Services\FirebaseService;
 use App\Services\StudentService;
 
 $id = sanitize($_GET['id'] ?? '');
-$houseId = current_user()['houseId'] ?? null;
+$houseId = null;
 $request = FirebaseService::getInstance()->getDocument(COL_VISITOR_REQUESTS, $id);
 $studentId = trim((string) ($request['studentId'] ?? ''));
 $student = $studentId !== '' ? StudentService::find($studentId) : null;
 
 $studentBelongsToHouse = $student && (string) ($student['houseId'] ?? '') === (string) $houseId;
 $requestBelongsToHouse = (string) ($request['houseId'] ?? '') === (string) $houseId;
-if (!$request || (!$studentBelongsToHouse && !$requestBelongsToHouse)) {
-    flash('error', 'Visitor request not found for your house.');
+if (!$request || ($houseId && !$studentBelongsToHouse && !$requestBelongsToHouse)) {
+    flash('error', 'Visitor request not found.');
     redirect(url('views/senior-houseparent/visitors/requests/requests.php'));
 }
 

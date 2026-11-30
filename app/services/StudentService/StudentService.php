@@ -9,27 +9,30 @@ namespace App\Services;
  */
 class StudentService
 {
-    public static function all(?string $houseId = null, int $limit = 150): array
+    public static function all(?string $houseId = null, ?int $limit = null): array
     {
-        if ($houseId) {
-            return FirebaseService::getInstance()->where(\COL_STUDENTS, 'houseId', '=', $houseId, $limit);
+        if ($limit !== null) {
+            $limit = max(1, $limit);
+            if ($houseId) {
+                return FirebaseService::getInstance()->where(\COL_STUDENTS, 'houseId', '=', $houseId, $limit);
+            }
+
+            return FirebaseService::getInstance()->getCollection(\COL_STUDENTS, [], $limit);
         }
-        return FirebaseService::getInstance()->getCollection(\COL_STUDENTS, [], $limit);
+
+        return self::allRecords($houseId);
     }
 
-    public static function page(string $houseId, int $limit, int $page): array
+    public static function page(?string $houseId, int $limit, int $page): array
     {
-        $houseId = trim($houseId);
-        if ($houseId === '') {
-            return [];
-        }
-
+        $houseId = trim((string) $houseId);
         $limit = max(1, min(150, $limit));
         $page = max(1, $page);
+        $wheres = $houseId !== '' ? [['houseId', '=', $houseId]] : [];
 
         return FirebaseService::getInstance()->getCollection(
             \COL_STUDENTS,
-            [['houseId', '=', $houseId]],
+            $wheres,
             $limit,
             ($page - 1) * $limit,
             false
@@ -38,13 +41,132 @@ class StudentService
 
     public static function allRecords(?string $houseId = null): array
     {
-        $wheres = $houseId ? [['houseId', '=', $houseId]] : [];
-        return FirebaseService::getInstance()->getAllCollection(\COL_STUDENTS, $wheres);
+        $houseId = trim((string) $houseId);
+        $firebase = FirebaseService::getInstance();
+        if ($houseId === '') {
+            return array_map(
+                [self::class, 'withCanonicalHouseId'],
+                $firebase->getAllCollection(\COL_STUDENTS)
+            );
+        }
+
+        $studentsById = [];
+        foreach (['houseId', 'house_id', 'assignedHouseId', 'assigned_house_id'] as $field) {
+            foreach ($firebase->getAllCollection(\COL_STUDENTS, [[$field, '=', $houseId]]) as $student) {
+                $student = self::withCanonicalHouseId($student);
+                $id = trim((string) ($student['id'] ?? ''));
+                if ($id !== '') {
+                    $studentsById[$id] = $student;
+                }
+            }
+        }
+
+        return array_values($studentsById);
+    }
+
+    public static function forHouse(?string $houseId): array
+    {
+        $houseId = trim((string) $houseId);
+        if ($houseId === '') {
+            return [];
+        }
+
+        $firebase = FirebaseService::getInstance();
+        $studentsById = [];
+        $addStudent = static function (array $student, bool $assignedThroughRoom = false) use (&$studentsById, $houseId): void {
+            $student = self::withCanonicalHouseId($student);
+            $id = trim((string) ($student['id'] ?? ''));
+            if ($id === '') {
+                return;
+            }
+
+            if ($assignedThroughRoom) {
+                $student['houseId'] = $houseId;
+            }
+            $studentsById[$id] = $student;
+        };
+
+        foreach (self::allRecords($houseId) as $student) {
+            $addStudent($student);
+        }
+
+        $roomsById = [];
+        foreach (['houseId', 'house_id'] as $field) {
+            foreach ($firebase->getAllCollection(\COL_ROOMS, [[$field, '=', $houseId]]) as $room) {
+                $roomId = trim((string) ($room['id'] ?? ''));
+                if ($roomId !== '') {
+                    $roomsById[$roomId] = true;
+                }
+            }
+        }
+
+        $assignedStudentIds = [];
+        $roomIds = array_keys($roomsById);
+        foreach (array_chunk($roomIds, 30) as $roomIdBatch) {
+            foreach ($firebase->getAllCollection(\COL_STUDENTS, [['roomId', 'in', $roomIdBatch]]) as $student) {
+                $addStudent($student, true);
+            }
+
+            foreach ($firebase->getAllCollection(\COL_BEDS, [['roomId', 'in', $roomIdBatch]]) as $bed) {
+                $studentId = trim((string) ($bed['studentId'] ?? ''));
+                if ($studentId !== '') {
+                    $assignedStudentIds[$studentId] = true;
+                }
+            }
+
+            foreach ($firebase->getAllCollection(\COL_ROOM_ALLOCATIONS, [['roomId', 'in', $roomIdBatch]]) as $allocation) {
+                $studentId = trim((string) ($allocation['studentId'] ?? ''));
+                $allocationStatus = strtolower((string) ($allocation['status'] ?? 'active'));
+                if ($studentId !== '' && !in_array($allocationStatus, ['inactive', 'cancelled', 'ended'], true)) {
+                    $assignedStudentIds[$studentId] = true;
+                }
+            }
+        }
+
+        foreach (['houseId', 'house_id'] as $field) {
+            foreach ($firebase->getAllCollection(\COL_ROOM_ALLOCATIONS, [[$field, '=', $houseId]]) as $allocation) {
+                $studentId = trim((string) ($allocation['studentId'] ?? ''));
+                $allocationStatus = strtolower((string) ($allocation['status'] ?? 'active'));
+                if ($studentId !== '' && !in_array($allocationStatus, ['inactive', 'cancelled', 'ended'], true)) {
+                    $assignedStudentIds[$studentId] = true;
+                }
+            }
+        }
+
+        foreach (array_chunk(array_keys($assignedStudentIds), 30) as $studentIdBatch) {
+            foreach ($firebase->getAllCollection(\COL_STUDENTS, [['__name__', 'in', $studentIdBatch]]) as $student) {
+                $addStudent($student, true);
+            }
+        }
+
+        $students = array_values($studentsById);
+        usort($students, static fn(array $first, array $second): int => strcasecmp(
+            trim((string) ($first['firstName'] ?? '') . ' ' . (string) ($first['lastName'] ?? '')),
+            trim((string) ($second['firstName'] ?? '') . ' ' . (string) ($second['lastName'] ?? ''))
+        ));
+
+        return $students;
     }
 
     public static function find(string $id): ?array
     {
-        return FirebaseService::getInstance()->getDocument(\COL_STUDENTS, $id);
+        $student = FirebaseService::getInstance()->getDocument(\COL_STUDENTS, $id);
+        return $student !== null ? self::withCanonicalHouseId($student) : null;
+    }
+
+    private static function withCanonicalHouseId(array $student): array
+    {
+        if (trim((string) ($student['houseId'] ?? '')) === '') {
+            foreach (['house_id', 'assignedHouseId', 'assigned_house_id'] as $field) {
+                $houseId = trim((string) ($student[$field] ?? ''));
+                if ($houseId !== '') {
+                    $student['houseId'] = $houseId;
+                    break;
+                }
+            }
+        }
+
+        return $student;
     }
 
     public static function findByIdentifier(string $id): ?array
@@ -68,7 +190,7 @@ class StudentService
                 false
             );
             if (!empty($matches[0])) {
-                return $matches[0];
+                return self::withCanonicalHouseId($matches[0]);
             }
         }
 
@@ -202,12 +324,26 @@ class StudentService
             $wheres[] = ['houseId', '=', $houseId];
         }
 
+        try {
+            $assignedRooms = self::count($houseId, [['roomId', '!=', '']]);
+        } catch (\Throwable $exception) {
+            if ((int) $exception->getCode() !== 9) {
+                throw $exception;
+            }
+
+            error_log('Student assigned-room count requires a Firestore composite index; falling back to the house roster.');
+            $assignedRooms = count(array_filter(
+                self::allRecords($houseId),
+                static fn(array $student): bool => trim((string) ($student['roomId'] ?? '')) !== ''
+            ));
+        }
+
         $result = [
             'total' => self::count($houseId),
             'active' => FirebaseService::getInstance()->count(\COL_STUDENTS, array_merge($wheres, [['status', '=', 'active']])),
             'inactive' => FirebaseService::getInstance()->count(\COL_STUDENTS, array_merge($wheres, [['status', '=', 'inactive']])),
             'suspended' => FirebaseService::getInstance()->count(\COL_STUDENTS, array_merge($wheres, [['status', '=', 'suspended']])),
-            'assignedRooms' => self::count($houseId, [['roomId', '!=', '']]),
+            'assignedRooms' => $assignedRooms,
         ];
 
         return $result;

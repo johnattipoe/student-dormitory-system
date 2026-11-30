@@ -26,25 +26,34 @@ use App\Services\FirebaseService;
 
 $user = current_user() ?? [];
 $userName = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? '')))) ?: 'Senior Houseparent';
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseId = null;
+$houseName = 'All Houses';
 
 $today = date('Y-m-d');
-$attendance = $houseId !== '' ? AttendanceService::recentByHouseDate($houseId, $today, 6) : [];
-$visitors = (new VisitorService())->todayByHouse($houseId);
-$roomStats = $houseId !== '' ? RoomService::occupancyStats($houseId) : [];
-$attendanceSummary = $houseId !== '' ? AttendanceService::summary($today, $houseId) : [];
-$openIncidents = (new IncidentService())->openByHouse($houseId);
+$attendance = AttendanceService::forDate($today, null, 6);
+$visitors = array_values(array_filter(
+    (new VisitorService())->all(),
+    static fn(array $visitor): bool => str_starts_with(
+        (string) ($visitor['checkInTime'] ?? $visitor['visitDate'] ?? $visitor['createdAt'] ?? ''),
+        $today
+    )
+));
+$roomStats = RoomService::occupancyStats();
+$attendanceSummary = AttendanceService::summary($today);
+$incidents = (new IncidentService())->all();
+$openIncidents = count(array_filter(
+    $incidents,
+    static fn(array $incident): bool => strtolower((string) ($incident['status'] ?? 'open')) === 'open'
+));
 
 $studentMap = [];
 $studentIds = array_unique(array_filter(array_map(
     static fn(array $record): string => (string) ($record['studentId'] ?? ''),
     array_slice($attendance, 0, 6)
 )));
-foreach ($studentIds as $studentId) {
-    $student = StudentService::find($studentId);
-    if ($student && (string) ($student['houseId'] ?? '') === $houseId) {
+foreach (StudentService::forIds(array_values($studentIds)) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
         $studentMap[$studentId] = $student;
     }
 }
@@ -61,12 +70,12 @@ $recentAnnouncements = array_values(array_filter($announcements, function ($a) u
 usort($recentAnnouncements, fn($a, $b) => strcmp((string)($b['publishedAt'] ?? $b['createdAt'] ?? ''), (string)($a['publishedAt'] ?? $a['createdAt'] ?? '')));
 $topAnnouncements = array_slice($recentAnnouncements, 0, 3);
 
-$totalStudents = $houseId !== '' ? StudentService::count($houseId) : 0;
+$totalStudents = StudentService::count();
 $occupancyRate = (int) ($roomStats['occupancyRate'] ?? 0);
 $presentCount = (int) ($attendanceSummary['present'] ?? 0);
 $absentCount = (int) ($attendanceSummary['absent'] ?? 0);
 $vacantBeds = (int) ($roomStats['vacant'] ?? 0);
-$totalRooms = (int) ($roomStats['totalRooms'] ?? ($houseId !== '' ? RoomService::count($houseId) : 0));
+$totalRooms = (int) ($roomStats['totalRooms'] ?? RoomService::count());
 
 $pageTitle = 'Senior Houseparent Dashboard';
 $navItems = [
@@ -319,7 +328,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                         <tr>
                                             <td colspan="4" class="text-center text-muted py-4">
                                                 <i class="bi bi-person-x fs-3 d-block text-secondary mb-1"></i>
-                                                No visitors recorded for your house today.
+                                                No visitors recorded across the school today.
                                             </td>
                                         </tr>
                                     <?php else: ?>

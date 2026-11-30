@@ -19,7 +19,6 @@ use App\Services\IncidentService;
 use App\Services\StudentService;
 use App\Services\UserService;
 
-$houseId = current_user()['houseId'] ?? null;
 $reporterMap = [];
 
 $userService = new UserService();
@@ -72,7 +71,7 @@ $getReporterName = function (array $incident) use (&$reporterMap, $userService):
     return $rawId !== '' ? $rawId : '—';
 };
 
-$incidents = (new IncidentService())->byHouse($houseId);
+$incidents = (new IncidentService())->all();
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $limit = max(1, min(150, (int) ($_GET['limit'] ?? app_config()['pagination_per_page'] ?? 25)));
 $totalIncidents = count($incidents);
@@ -121,7 +120,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
             <div>
                 <h4 class="mb-1 fw-bold text-dark"><i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Incident Reports</h4>
-                <p class="text-muted mb-0">Track and manage incidents reported in your assigned house</p>
+                <p class="text-muted mb-0">Track and manage incidents reported across all houses</p>
             </div>
             <div class="d-flex gap-2 flex-wrap">
                 <button type="button" class="btn btn-danger btn-sm" data-bs-toggle="modal" data-bs-target="#seniorCreateIncidentModal">
@@ -274,7 +273,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="7" class="text-center text-muted py-4"><i class="bi bi-inbox fs-3 d-block mb-2"></i>No incidents found for your house.</td>
+                                <td colspan="7" class="text-center text-muted py-4"><i class="bi bi-inbox fs-3 d-block mb-2"></i>No incidents found across the school.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>

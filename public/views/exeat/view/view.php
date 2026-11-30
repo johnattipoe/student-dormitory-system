@@ -23,9 +23,10 @@ use App\Services\RoomService;
 $role = current_role() ?? '';
 $user = current_user() ?? [];
 $userId = current_user_id();
-$houseId = current_house_id();
+$houseId = $role === ROLE_SENIOR_HOUSEPARENT ? null : current_house_id();
 $isStudent = $role === ROLE_STUDENT;
 $isStaff = in_array($role, [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT], true);
+$isSeniorHouseparent = $role === ROLE_SENIOR_HOUSEPARENT;
 
 $id = sanitize($_GET['id'] ?? '');
 $service = new ExeatService();
@@ -43,7 +44,8 @@ $studentId = $isStudent ? (string) ($studentProfile['id'] ?? '') : null;
 $visibleRecords = $service->visibleForRole($role, $userId, $houseId, $studentId);
 $visibleIds = array_fill_keys(array_map(static fn(array $r): string => (string) ($r['id'] ?? ''), $visibleRecords), true);
 
-if (!isset($visibleIds[$id])) {
+if (!isset($visibleIds[$id]) || ($isSeniorHouseparent
+    && strtolower((string) ($exeat['exeatType'] ?? $exeat['type'] ?? 'external')) !== 'external')) {
     flash('error', 'You do not have permission to view this exeat record.');
     redirect(url('views/exeat/index.php'));
 }
@@ -104,12 +106,14 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 <a href="<?= url('views/exeat/index.php') ?>" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i>Back to Exeats
                 </a>
-                <button type="button" class="btn btn-outline-warning btn-sm" data-bs-toggle="modal" data-bs-target="#detailEditExeatModal">
-                    <i class="bi bi-pencil me-1"></i>Edit Pass
-                </button>
-                <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#detailDeleteExeatModal">
-                    <i class="bi bi-trash me-1"></i>Delete
-                </button>
+                <?php if (!$isSeniorHouseparent): ?>
+                    <button type="button" class="btn btn-outline-warning btn-sm" data-bs-toggle="modal" data-bs-target="#detailEditExeatModal">
+                        <i class="bi bi-pencil me-1"></i>Edit Pass
+                    </button>
+                    <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#detailDeleteExeatModal">
+                        <i class="bi bi-trash me-1"></i>Delete
+                    </button>
+                <?php endif; ?>
                 <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
                     <i class="bi bi-printer me-1"></i>Print Pass
                 </button>
@@ -168,14 +172,28 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <div class="card stat-card shadow-sm border-0 p-3">
                         <h6 class="fw-bold mb-3"><i class="bi bi-lightning-charge me-1 text-warning"></i>Workflow Actions</h6>
                         <div class="d-grid gap-2">
-                            <?php if ($status === 'pending'): ?>
+                            <?php if ($isSeniorHouseparent && $status === 'pending'): ?>
+                                <form method="POST" action="<?= url('views/exeat/index.php') ?>">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="recordId" value="<?= e($id) ?>">
+                                    <input type="hidden" name="action" value="approve">
+                                    <button type="submit" class="btn btn-success w-100"><i class="bi bi-check-lg me-1"></i>Approve External Exeat</button>
+                                </form>
+                            <?php elseif (in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true) && $exeatType === 'external' && $status === 'approved'): ?>
+                                <form method="POST" action="<?= url('views/exeat/index.php') ?>">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="recordId" value="<?= e($id) ?>">
+                                    <input type="hidden" name="action" value="depart">
+                                    <button type="submit" class="btn btn-primary w-100"><i class="bi bi-box-arrow-right me-1"></i>Mark as Departed</button>
+                                </form>
+                            <?php elseif (!$isSeniorHouseparent && $status === 'pending'): ?>
                                 <form method="POST" action="<?= url('views/exeat/index.php') ?>">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="recordId" value="<?= e($id) ?>">
                                     <input type="hidden" name="action" value="reject">
                                     <button type="submit" class="btn btn-danger w-100"><i class="bi bi-x-lg me-1"></i>Reject Request</button>
                                 </form>
-                            <?php elseif ($status === 'departed'): ?>
+                            <?php elseif (!$isSeniorHouseparent && $status === 'departed'): ?>
                                 <form method="POST" action="<?= url('views/exeat/index.php') ?>">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="recordId" value="<?= e($id) ?>">
@@ -293,6 +311,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         </div>
     </div>
 </div>
+<?php if (!$isSeniorHouseparent): ?>
 <div class="modal fade" id="detailEditExeatModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content">
         <form method="POST" action="<?= url('views/exeat/edit/edit.php?id=' . urlencode($id)) ?>">
@@ -300,7 +319,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
             <input type="hidden" name="id" value="<?= e($id) ?>">
             <div class="modal-header"><h5 class="modal-title">Edit Exeat Pass</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
             <div class="modal-body">
-                <?php if ($isStaff): ?>
+                <?php if ($role === ROLE_ADMIN): ?>
                     <div class="mb-3"><label class="form-label">Status</label><select name="status" class="form-select"><?php foreach (['pending', 'approved', 'rejected', 'departed', 'returned'] as $exeatStatus): ?><option value="<?= e($exeatStatus) ?>" <?= $status === $exeatStatus ? 'selected' : '' ?>><?= ucfirst($exeatStatus) ?></option><?php endforeach; ?></select></div>
                 <?php endif; ?>
                 <div class="mb-3"><label class="form-label">Pass Type</label><select name="exeatType" id="detailExeatType" class="form-select"><option value="internal" <?= $exeatType === 'internal' ? 'selected' : '' ?>>Internal</option><option value="external" <?= $exeatType === 'external' ? 'selected' : '' ?>>External</option><option value="vacation" <?= $exeatType === 'vacation' ? 'selected' : '' ?>>Vacation</option></select></div>
@@ -332,6 +351,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         </form>
     </div></div>
 </div>
+<?php endif; ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const typeSelect = document.getElementById('detailExeatType');

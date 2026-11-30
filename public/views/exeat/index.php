@@ -23,11 +23,12 @@ use App\Services\BmsSmsService;
 $role = current_role() ?? '';
 $user = current_user() ?? [];
 $userId = current_user_id();
-$houseId = current_house_id();
+$houseId = $role === ROLE_SENIOR_HOUSEPARENT ? null : current_house_id();
 $staffRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT];
 $isStudent = $role === ROLE_STUDENT;
 $isStaff = in_array($role, $staffRoles, true);
-$canCreateForStudent = in_array($role, $staffRoles, true);
+$isSeniorHouseparent = $role === ROLE_SENIOR_HOUSEPARENT;
+$canCreateForStudent = in_array($role, [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
 $service = new ExeatService();
 $studentProfile = $isStudent ? $service->studentForUser($user) : null;
 $studentId = $isStudent ? (string) ($studentProfile['id'] ?? '') : null;
@@ -40,6 +41,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $action = sanitize($_POST['action'] ?? '');
+
+    if ($isSeniorHouseparent && in_array($action, [
+        'request', 'create_internal', 'create_external', 'create_vacation',
+        'edit', 'delete', 'reject', 'return',
+    ], true)) {
+        flash('error', 'Senior Houseparents can only view and approve external exeats.');
+        redirect(url('views/exeat/index.php'));
+    }
+
+    if ($isSeniorHouseparent && $action === 'approve') {
+        $recordId = sanitize($_POST['recordId'] ?? '');
+        $visibleRecords = $service->visibleForRole($role, $userId, $houseId, $studentId);
+        $recordToApprove = null;
+        foreach ($visibleRecords as $visibleRecord) {
+            if ((string) ($visibleRecord['id'] ?? '') === $recordId) {
+                $recordToApprove = $visibleRecord;
+                break;
+            }
+        }
+
+        $recordType = strtolower((string) ($recordToApprove['exeatType'] ?? $recordToApprove['type'] ?? 'external'));
+        $recordStatus = strtolower((string) ($recordToApprove['status'] ?? 'pending'));
+        if (!$recordToApprove || $recordType !== 'external' || $recordStatus !== 'pending') {
+            flash('error', 'Only pending external exeats can be approved.');
+        } else {
+            $result = $service->updateStatus($recordId, 'approve', $userId);
+            flash($result['success'] ? 'success' : 'error', $result['message']);
+        }
+        redirect(url('views/exeat/index.php'));
+    }
 
     if (($isStudent || $canCreateForStudent) && in_array($action, ['request', 'create_internal', 'create_external', 'create_vacation'], true)) {
         $requestStudent = $studentProfile;
@@ -93,8 +124,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash('success', $result['message']);
         }
         
-        // Send SMS notification for exeat creation
-        if ($result['success']) {
+        $deferExternalSms = $result['success']
+            && strtolower((string) $exeatType) === 'external'
+            && in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
+        if ($deferExternalSms) {
+            flash('info', 'External exeat submitted for Senior Houseparent approval. The parent/guardian will be notified when it is marked departed.');
+        }
+
+        // External exeats created by house staff are notified when departure is recorded.
+        if ($result['success'] && !$deferExternalSms) {
             try {
                 $guardianPhone = sanitize($_POST['guardianPhone'] ?? $requestStudent['guardianPhone'] ?? '');
                 $appConfig = app_config();
@@ -205,7 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'reason' => sanitize($_POST['reason'] ?? ''),
         ];
 
-        if ($isStaff && !empty($_POST['status'])) {
+        if ($role === ROLE_ADMIN && !empty($_POST['status'])) {
             $newStatus = sanitize($_POST['status']);
             if (in_array($newStatus, ['pending', 'approved', 'rejected', 'departed', 'returned'], true)) {
                 $updateData['status'] = $newStatus;
@@ -228,6 +266,88 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $result = $service->delete($recordId);
         flash($result['success'] ? 'success' : 'error', $result['message']);
+        redirect(url('views/exeat/index.php'));
+    }
+
+    if ($action === 'depart') {
+        if (!in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true)) {
+            flash('error', 'Only House Masters and House Mistresses can mark an approved external exeat as departed.');
+            redirect(url('views/exeat/index.php'));
+        }
+
+        $recordId = sanitize($_POST['recordId'] ?? '');
+        $visibleRecords = $service->visibleForRole($role, $userId, $houseId, $studentId);
+        $recordToDepart = null;
+        foreach ($visibleRecords as $visibleRecord) {
+            if ((string) ($visibleRecord['id'] ?? '') === $recordId) {
+                $recordToDepart = $visibleRecord;
+                break;
+            }
+        }
+
+        $recordType = strtolower((string) ($recordToDepart['exeatType'] ?? $recordToDepart['type'] ?? 'external'));
+        $recordStatus = strtolower((string) ($recordToDepart['status'] ?? 'pending'));
+        if (!$recordToDepart || $recordType !== 'external' || $recordStatus !== 'approved') {
+            flash('error', 'Only approved external exeats can be marked as departed.');
+            redirect(url('views/exeat/index.php'));
+        }
+
+        $result = $service->updateStatus($recordId, 'depart', $userId);
+        flash($result['success'] ? 'success' : 'error', $result['message']);
+        if ($result['success']) {
+            $smsEnabled = (string) (app_config()['advanced']['sms_notifications'] ?? '0');
+            if ($smsEnabled !== '1') {
+                flash('warning', 'The external exeat was marked departed, but parent SMS notifications are disabled in settings.');
+            } else {
+                $studentForDeparture = null;
+                $studentIdForDeparture = (string) ($recordToDepart['studentId'] ?? '');
+                $guardianPhone = trim((string) ($recordToDepart['guardianPhone'] ?? ''));
+                $contactLookupFailed = false;
+                if ($studentIdForDeparture !== '' && ($guardianPhone === '' || empty($recordToDepart['studentName']))) {
+                    try {
+                        $studentForDeparture = StudentService::find($studentIdForDeparture);
+                    } catch (Throwable $e) {
+                        $contactLookupFailed = true;
+                        error_log('Unable to load student contact for exeat departure ' . $recordId . ': ' . $e->getMessage());
+                    }
+                }
+                if ($guardianPhone === '' && $studentForDeparture) {
+                    $guardianPhone = trim((string) ($studentForDeparture['guardianPhone'] ?? ''));
+                }
+
+                if ($guardianPhone === '') {
+                    flash('warning', $contactLookupFailed
+                        ? 'The external exeat was marked departed, but the parent/guardian contact could not be loaded, so no SMS was sent.'
+                        : 'The external exeat was marked departed, but no parent/guardian phone number is on file, so no SMS was sent.');
+                } else {
+                    $studentName = trim((string) ($recordToDepart['studentName'] ?? ''));
+                    if ($studentName === '' && $studentForDeparture) {
+                        $studentName = trim((string) ($studentForDeparture['firstName'] ?? '') . ' ' . (string) ($studentForDeparture['lastName'] ?? ''));
+                    }
+                    $studentName = $studentName !== '' ? $studentName : 'The student';
+                    $destination = trim((string) ($recordToDepart['destination'] ?? ''));
+                    $destinationText = $destination !== '' ? ' to ' . $destination : '';
+                    $message = $studentName . ' has departed for an external exeat' . $destinationText
+                        . ' from ' . (string) ($recordToDepart['startDate'] ?? 'the scheduled date')
+                        . ' to ' . (string) ($recordToDepart['endDate'] ?? $recordToDepart['startDate'] ?? 'the scheduled return date') . '.';
+                    $message = mb_substr($message, 0, max(1, (int) (app_config()['sms_max_length'] ?? 160)));
+
+                    try {
+                        $smsResult = (new BmsSmsService())->send($guardianPhone, $message);
+                        if ($smsResult['success']) {
+                            flash('info', 'Parent notification accepted by the SMS provider; delivery is not confirmed.');
+                        } else {
+                            flash('warning', 'The external exeat was marked departed, but the parent SMS could not be confirmed: ' . ($smsResult['message'] ?? 'Unknown SMS error'));
+                            error_log('Exeat departure SMS was not confirmed for record ' . $recordId . ': ' . ($smsResult['message'] ?? 'Unknown SMS error'));
+                        }
+                    } catch (Throwable $e) {
+                        flash('warning', 'The external exeat was marked departed, but the parent SMS could not be sent: ' . $e->getMessage());
+                        error_log('Exeat departure SMS failed for record ' . $recordId . ': ' . $e->getMessage());
+                    }
+                }
+            }
+        }
+
         redirect(url('views/exeat/index.php'));
     }
 
@@ -319,6 +439,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $records = $service->visibleForRole($role, $userId, $houseId, $studentId);
+if ($isSeniorHouseparent) {
+    $records = array_values(array_filter($records, static function (array $record): bool {
+        return strtolower((string) ($record['exeatType'] ?? $record['type'] ?? 'external')) === 'external';
+    }));
+}
 $allVisibleRecords = $records;
 $studentMap = [];
 $houseMap = [];
@@ -366,7 +491,7 @@ if ($canCreateForStudent) {
     }
 }
 
-$hideExeatFilters = in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT], true);
+$hideExeatFilters = in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
 $statusFilter = $hideExeatFilters ? '' : strtolower(trim(sanitize($_GET['status'] ?? '')));
 $typeFilter = $hideExeatFilters ? '' : strtolower(trim(sanitize($_GET['type'] ?? '')));
 $fromDate = $hideExeatFilters ? '' : sanitize($_GET['from'] ?? '');
@@ -584,7 +709,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 </p>
             </div>
             <div class="d-flex gap-2 flex-wrap">
-                <?php if ($isStaff): ?>
+                <?php if ($role === ROLE_ADMIN): ?>
                     <a class="btn btn-outline-success btn-sm" href="<?= url('views/exeat/index.php?export=csv&status=' . urlencode($statusFilter) . '&type=' . urlencode($typeFilter) . '&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate) . '&search=' . urlencode($searchTerm)) ?>">
                         <i class="bi bi-filetype-csv me-1"></i>Export CSV
                     </a>
@@ -790,7 +915,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-semibold">Search</label>
-                        <input type="text" name="search" class="form-control form-control-sm" placeholder="<?= $isStudent ? 'Destination or reason' : 'Student, house, destination' ?>" value="<?= e($searchTerm) ?>">
+                        <input type="text" name="search" class="form-control form-control-sm" placeholder="<?= $isStudent ? 'Destination or reason' : ($isSeniorHouseparent ? 'Student name or admission number' : 'Student, house, destination') ?>" value="<?= e($searchTerm) ?>">
                     </div>
                     <div class="col-md-1 d-flex gap-1">
                         <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-funnel"></i></button>
@@ -908,8 +1033,18 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                         </td>
                                         <td class="text-end text-nowrap">
                                             <div class="d-inline-flex align-items-center gap-1">
-                                                <!-- A staff-issued exeat starts as departed; keep only its return action here. -->
-                                                <?php if ($isStaff && $recordStatus === 'departed'): ?>
+                                                <?php if (in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true) && $recordType === 'external' && $recordStatus === 'approved'): ?>
+                                                    <form method="POST" class="d-inline">
+                                                        <?= csrf_field() ?>
+                                                        <input type="hidden" name="recordId" value="<?= e($recId) ?>">
+                                                        <input type="hidden" name="action" value="depart">
+                                                        <button type="submit" class="btn btn-sm btn-primary" title="Mark as Departed">
+                                                            <i class="bi bi-box-arrow-right me-1"></i>Depart
+                                                        </button>
+                                                    </form>
+                                                <?php endif; ?>
+
+                                                <?php if ($isStaff && !$isSeniorHouseparent && $recordStatus === 'departed'): ?>
                                                     <form method="POST" class="d-inline">
                                                         <?= csrf_field() ?>
                                                         <input type="hidden" name="recordId" value="<?= e($recId) ?>">
@@ -931,13 +1066,29 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                                                 <i class="bi bi-eye text-primary me-2"></i>View Details
                                                             </button>
                                                         </li>
-                                                        <li>
-                                                            <button type="button" class="dropdown-item py-2" data-bs-toggle="modal" data-bs-target="#editExeatModal_<?= $idx ?>">
-                                                                <i class="bi bi-pencil text-warning me-2"></i>Edit Exeat
-                                                            </button>
-                                                        </li>
+                                                        <?php if (!$isSeniorHouseparent): ?>
+                                                            <li>
+                                                                <button type="button" class="dropdown-item py-2" data-bs-toggle="modal" data-bs-target="#editExeatModal_<?= $idx ?>">
+                                                                    <i class="bi bi-pencil text-warning me-2"></i>Edit Exeat
+                                                                </button>
+                                                            </li>
+                                                        <?php endif; ?>
 
-                                                        <?php if ($isStaff && $recordStatus === 'pending'): ?>
+                                                        <?php if ($isSeniorHouseparent && $recordType === 'external' && $recordStatus === 'pending'): ?>
+                                                            <li><hr class="dropdown-divider my-1"></li>
+                                                            <li>
+                                                                <form method="POST" class="d-inline w-100">
+                                                                    <?= csrf_field() ?>
+                                                                    <input type="hidden" name="recordId" value="<?= e($recId) ?>">
+                                                                    <input type="hidden" name="action" value="approve">
+                                                                    <button type="submit" class="dropdown-item py-2 text-success">
+                                                                        <i class="bi bi-check-circle me-2"></i>Approve External Exeat
+                                                                    </button>
+                                                                </form>
+                                                            </li>
+                                                        <?php endif; ?>
+
+                                                        <?php if ($isStaff && !$isSeniorHouseparent && $recordStatus === 'pending'): ?>
                                                             <li><hr class="dropdown-divider my-1"></li>
                                                             <li>
                                                                 <form method="POST" class="d-inline w-100">
@@ -951,12 +1102,14 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                                             </li>
                                                         <?php endif; ?>
 
-                                                        <li><hr class="dropdown-divider my-1"></li>
-                                                        <li>
-                                                            <button type="button" class="dropdown-item py-2 text-danger" data-bs-toggle="modal" data-bs-target="#deleteExeatModal_<?= $idx ?>">
-                                                                <i class="bi bi-trash3 text-danger me-2"></i>Delete Pass
-                                                            </button>
-                                                        </li>
+                                                        <?php if (!$isSeniorHouseparent): ?>
+                                                            <li><hr class="dropdown-divider my-1"></li>
+                                                            <li>
+                                                                <button type="button" class="dropdown-item py-2 text-danger" data-bs-toggle="modal" data-bs-target="#deleteExeatModal_<?= $idx ?>">
+                                                                    <i class="bi bi-trash3 text-danger me-2"></i>Delete Pass
+                                                                </button>
+                                                            </li>
+                                                        <?php endif; ?>
                                                     </ul>
                                                 </div>
                                             </div>
@@ -1088,6 +1241,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     </div>
                 </div>
 
+                <?php if (!$isSeniorHouseparent): ?>
                 <!-- 2. EDIT MODAL -->
                 <div class="modal fade" id="editExeatModal_<?= $idx ?>" tabindex="-1" aria-labelledby="editModalLabel_<?= $idx ?>" aria-hidden="true">
                     <div class="modal-dialog modal-lg modal-dialog-centered">
@@ -1106,7 +1260,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="id" value="<?= e($recId) ?>">
 
-                                    <?php if ($isStaff): ?>
+                                    <?php if ($role === ROLE_ADMIN): ?>
                                         <div class="mb-3">
                                             <label class="form-label fw-semibold small">Status</label>
                                             <select name="status" class="form-select">
@@ -1188,6 +1342,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         </div>
                     </div>
                 </div>
+                <?php endif; ?>
             <?php endforeach; ?>
         <?php endif; ?>
     </div>

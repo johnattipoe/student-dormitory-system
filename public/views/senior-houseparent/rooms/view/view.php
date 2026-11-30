@@ -19,7 +19,7 @@ use App\Services\RoomService;
 use App\Services\StudentService;
 
 $id = sanitize($_GET['id'] ?? '');
-$houseId = current_user()['houseId'] ?? null;
+$houseId = null;
 $room = $id ? RoomService::find($id) : null;
 
 if (!$room || ($houseId && ($room['houseId'] ?? null) !== $houseId)) {

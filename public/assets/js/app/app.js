@@ -220,8 +220,6 @@ document.addEventListener('DOMContentLoaded', function () {
       }
     });
   });
-
-  SDS.initializeAjaxNavigation();
 });
 
 window.addEventListener('pageshow', function () {

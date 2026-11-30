@@ -29,17 +29,6 @@ $limit = max(1, min(150, (int) ($_GET['limit'] ?? app_config()['pagination_per_p
 $studentMap = [];
 $studentLabel = static function (array $record) use (&$studentMap): string {
     $studentId = (string) ($record['studentId'] ?? '');
-    if ($studentId !== '' && !array_key_exists($studentId, $studentMap)) {
-        $student = StudentService::find($studentId);
-        if ($student) {
-            $studentName = trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? ''));
-            $studentMap[$studentId] = [
-                'name' => $studentName !== '' ? $studentName : 'Unnamed student',
-                'admissionNo' => $student['admissionNo'] ?? $student['studentId'] ?? $studentId,
-            ];
-        }
-    }
-
     return $studentId !== '' && isset($studentMap[$studentId])
         ? $studentMap[$studentId]['name'] . ' (' . $studentMap[$studentId]['admissionNo'] . ')'
         : ($studentId !== '' ? $studentId : 'Not linked');
@@ -56,6 +45,20 @@ $routineRecords = $medicalService->countBySeverity('normal')
 $totalPages = max(1, (int) ceil($totalRecords / $limit));
 $page = min($page, $totalPages);
 $records = $medicalService->page($limit, ($page - 1) * $limit);
+$studentIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $record): string => trim((string) ($record['studentId'] ?? '')),
+    $records
+))));
+foreach (StudentService::forIds($studentIds) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
+        $studentName = trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? ''));
+        $studentMap[$studentId] = [
+            'name' => $studentName !== '' ? $studentName : 'Unnamed student',
+            'admissionNo' => $student['admissionNo'] ?? $student['studentId'] ?? $studentId,
+        ];
+    }
+}
 
 $pageTitle = 'Medical Records';
 $navItems = [

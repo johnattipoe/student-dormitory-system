@@ -16,13 +16,10 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\VisitorService;
-use App\Services\HouseService;
 
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'All Houses';
 
-$visitors = (new VisitorService())->byHouse($houseId);
+$visitors = (new VisitorService())->all();
 
 $counts = ['inside' => 0, 'checked_out' => 0, 'approved' => 0, 'pending' => 0];
 foreach ($visitors as $visitor) {
@@ -103,7 +100,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <tbody>
                         <?php if (empty($visitors)): ?>
                             <tr>
-                                <td colspan="7" class="text-center text-muted py-4">No visitor records found for this house.</td>
+                                <td colspan="7" class="text-center text-muted py-4">No visitor records found across the school.</td>
                             </tr>
                         <?php else: ?>
                             <?php foreach ($visitors as $visitor): ?>

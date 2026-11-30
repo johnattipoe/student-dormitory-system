@@ -19,7 +19,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\StudentService;
 
-$students = StudentService::all(null, 150);
+$students = StudentService::allRecords();
 $options = [];
 foreach ($students as $student) {
     $id = trim((string) ($student['id'] ?? ''));

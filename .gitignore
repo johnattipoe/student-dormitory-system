@@ -8,3 +8,10 @@ public/uploads/*
 !.gitkeep
 .phpunit.result.cache
 cookies.txt
+node_modules/
+frontend/dist/
+frontend/node_modules/
+frontend/*.tsbuildinfo
+services/fastapi/.venv/
+services/fastapi/__pycache__/
+services/fastapi/.pytest_cache/

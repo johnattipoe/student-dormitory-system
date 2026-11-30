@@ -18,20 +18,19 @@ use App\Services\BedService;
 use App\Services\RoomService;
 use App\Services\StudentService;
 
-$houseId = current_user()['houseId'] ?? null;
-$rooms = $houseId ? RoomService::all($houseId) : [];
+$houseId = null;
+$rooms = RoomService::all();
 $roomMap = [];
 foreach ($rooms as $room) $roomMap[(string) ($room['id'] ?? '')] = $room;
 $beds = BedService::forRooms(array_keys($roomMap));
+$bedStudentIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $bed): string => trim((string) ($bed['studentId'] ?? '')),
+    $beds
+))));
 $studentMap = [];
-foreach ($beds as $bed) {
-    $studentId = trim((string) ($bed['studentId'] ?? ''));
-    if ($studentId === '' || isset($studentMap[$studentId]) || !$houseId) {
-        continue;
-    }
-
-    $student = StudentService::find($studentId);
-    if ($student && (string) ($student['houseId'] ?? '') === (string) $houseId) {
+foreach (StudentService::forIds($bedStudentIds) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
         $studentMap[$studentId] = $student;
     }
 }
@@ -60,7 +59,7 @@ require APP_ROOT . '/app/views/components/header/header.php'; require APP_ROOT .
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
     <div>
         <h5 class="mb-1">Beds Overview</h5>
-        <p class="text-muted mb-0">Review beds and occupancy in your assigned house.</p>
+        <p class="text-muted mb-0">Review beds and occupancy across all houses.</p>
     </div>
 </div>
 

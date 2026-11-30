@@ -15,13 +15,9 @@ if (!defined('APP_ROOT')) {
 $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
-use App\Services\HouseService;
 use App\Services\FirebaseService;
 
-$user = current_user();
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'School-wide';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Save preferences
@@ -66,7 +62,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
             <div>
                 <h5 class="mb-1">Dormitory & Account Settings</h5>
-                <p class="text-muted mb-0">Manage notification preferences, dormitory operational options, and account security.</p>
+                <p class="text-muted mb-0">Manage school-wide notification preferences and account security.</p>
             </div>
             <span class="badge bg-primary-subtle text-primary border px-3 py-2"><?= e($houseName) ?></span>
         </div>
@@ -80,7 +76,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                             <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-3">
                                 <div>
                                     <div class="fw-semibold">Emergency & Medical Alerts</div>
-                                    <small class="text-muted">Receive instant priority push notifications when a student in your house visits the clinic with an emergency condition.</small>
+                                    <small class="text-muted">Receive priority notifications when a student visits the clinic with an emergency condition.</small>
                                 </div>
                                 <div class="form-check form-switch ms-3">
                                     <input class="form-check-input" type="checkbox" name="notifyMedical" value="1" <?= !isset($savedSettings['notifyMedical']) || !empty($savedSettings['notifyMedical']) ? 'checked' : '' ?>>

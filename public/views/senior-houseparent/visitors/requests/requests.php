@@ -45,8 +45,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'rejec
     }
 }
 
-$houseId = current_user()['houseId'] ?? null;
-$students = StudentService::all($houseId);
+$houseId = null;
+$students = StudentService::all();
 $studentMap = [];
 foreach ($students as $student) {
     $studentMap[(string) ($student['id'] ?? '')] = $student;
@@ -164,7 +164,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 <tbody>
                     <?php if (empty($filteredRequests)): ?>
                         <tr>
-                            <td colspan="6" class="text-center text-muted">No visitor requests found for your house.</td>
+                            <td colspan="6" class="text-center text-muted">No visitor requests found across the school.</td>
                         </tr>
                     <?php else: ?>
                         <?php foreach ($filteredRequests as $request): ?>

@@ -56,9 +56,9 @@ if ($rawActorId === 'default-admin') {
 }
 if ($actorName === '') $actorName = 'System / Administrator';
 
-$houseId = (string) ($log['houseId'] ?? $log['house_id'] ?? current_user()['houseId'] ?? '');
+$houseId = (string) ($log['houseId'] ?? $log['house_id'] ?? '');
 $house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = $house['name'] ?? ($houseId ?: 'School-wide');
 
 $rawTime = (string) ($log['timestamp'] ?? $log['createdAt'] ?? $log['time'] ?? '');
 $formattedTime = $rawTime !== '' ? (date('F d, Y - H:i:s', strtotime($rawTime)) ?: $rawTime) : 'Not recorded';

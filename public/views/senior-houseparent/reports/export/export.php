@@ -23,7 +23,7 @@ use App\Services\VisitorService;
 use App\Services\UserService;
 use App\Services\FirebaseService;
 
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
+$houseId = null;
 $type = sanitize($_GET['type'] ?? $_GET['dataset'] ?? 'senior_houseparent');
 $date = sanitize($_GET['date'] ?? date('Y-m-d'));
 $filename = 'senior-houseparent-' . preg_replace('/[^a-z0-9_-]+/i', '-', $type) . '-' . date('Y-m-d') . '.csv';
@@ -152,7 +152,7 @@ if ($type === 'attendance') {
         $students[(string) ($student['id'] ?? '')] = $student;
     }
     fputcsv($output, ['Date Reported', 'Student Name', 'Admission No.', 'Incident Title', 'Priority', 'Status', 'Reported By', 'Details']);
-    foreach ((new IncidentService())->byHouse($houseId, false, array_values($students)) as $incident) {
+    foreach ((new IncidentService())->all() as $incident) {
         $student = $students[(string) ($incident['studentId'] ?? '')] ?? [];
         $reporter = !empty($incident['reportedByName']) ? $incident['reportedByName'] : $resolveUser($incident['reportedBy'] ?? '');
         fputcsv($output, [
@@ -172,7 +172,7 @@ if ($type === 'attendance') {
         $students[(string) ($student['id'] ?? '')] = $student;
     }
     fputcsv($output, ['Visit Date', 'Visitor Name', 'Phone', 'Student Name', 'Admission No.', 'Relationship', 'Purpose', 'Status', 'Check-in Time', 'Check-out Time']);
-    foreach ((new VisitorService())->byHouse($houseId, array_values($students)) as $visitor) {
+    foreach ((new VisitorService())->all() as $visitor) {
         $student = $students[(string) ($visitor['studentId'] ?? '')] ?? [];
         fputcsv($output, [
             $visitor['visitDate'] ?? substr((string) ($visitor['createdAt'] ?? '—'), 0, 10),
@@ -215,12 +215,12 @@ if ($type === 'attendance') {
     $students = StudentService::all($houseId);
     $summary = AttendanceService::summary($date, $houseId);
     $roomStats = RoomService::occupancyStats($houseId);
-    $incidents = (new IncidentService())->byHouse($houseId, false, $students);
-    $visitors = (new VisitorService())->byHouse($houseId, $students);
+    $incidents = (new IncidentService())->all();
+    $visitors = (new VisitorService())->all();
 
     fputcsv($output, ['Metric', 'Value']);
     fputcsv($output, ['Report Date', $date]);
-    fputcsv($output, ['Total Assigned Students', count($students)]);
+    fputcsv($output, ['Total Students', count($students)]);
     fputcsv($output, ['Attendance Present', $summary['present'] ?? 0]);
     fputcsv($output, ['Attendance Absent', $summary['absent'] ?? 0]);
     fputcsv($output, ['Attendance Late', $summary['late'] ?? 0]);

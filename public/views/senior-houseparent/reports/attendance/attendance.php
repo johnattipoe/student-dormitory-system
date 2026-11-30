@@ -21,25 +21,20 @@ use App\Services\UserService;
 use App\Services\HouseService;
 
 $date = sanitize($_GET['date'] ?? date('Y-m-d'));
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'All Houses';
 
-$records = AttendanceService::forDate($date, $houseId);
+$records = AttendanceService::forDate($date);
 $studentIds = array_values(array_unique(array_filter(array_map(
     static fn(array $record): string => (string) ($record['studentId'] ?? ''),
     $records
 ))));
-$students = array_values(array_filter(
-    StudentService::forIds($studentIds),
-    static fn(array $student): bool => (string) ($student['houseId'] ?? '') === $houseId
-));
+$students = StudentService::forIds($studentIds);
 $studentMap = [];
 foreach ($students as $student) {
     $studentMap[(string) ($student['id'] ?? '')] = $student;
 }
 
-$summary = AttendanceService::summary($date, $houseId);
+$summary = AttendanceService::summary($date);
 
 $userMap = [];
 

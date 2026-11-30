@@ -12,7 +12,7 @@ if (!defined('APP_ROOT')) {
     }
 }
 
-$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT, ROLE_STUDENT];
+$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_STUDENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\ExeatService;
@@ -23,8 +23,12 @@ $role = current_role() ?? '';
 $user = current_user() ?? [];
 $userId = current_user_id();
 $houseId = current_house_id();
+if ($role === ROLE_SENIOR_HOUSEPARENT) {
+    flash('error', 'Senior Houseparents cannot edit exeat records.');
+    redirect(url('views/exeat/index.php'));
+}
 $isStudent = $role === ROLE_STUDENT;
-$isStaff = in_array($role, [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT], true);
+$isStaff = in_array($role, [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
 
 $id = sanitize($_GET['id'] ?? $_POST['id'] ?? '');
 $service = new ExeatService();
@@ -80,7 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'reason' => sanitize($_POST['reason'] ?? ''),
     ];
 
-    if ($isStaff && !empty($_POST['status'])) {
+    if ($role === ROLE_ADMIN && !empty($_POST['status'])) {
         $newStatus = sanitize($_POST['status']);
         if (in_array($newStatus, ['pending', 'approved', 'rejected', 'departed', 'returned'], true)) {
             $updateData['status'] = $newStatus;
@@ -152,7 +156,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <input type="hidden" name="id" value="<?= e($id) ?>">
                     <input type="hidden" name="exeatType" id="selectedExeatType" value="<?= e($currentType) ?>">
 
-                    <?php if ($isStaff): ?>
+                    <?php if ($role === ROLE_ADMIN): ?>
                         <div class="mb-4 p-3 bg-light rounded-3 border">
                             <label class="form-label fw-semibold">Status Override</label>
                             <select name="status" class="form-select">

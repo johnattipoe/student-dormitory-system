@@ -15,7 +15,7 @@ if (!defined('APP_ROOT')) {
 $allowedRoles = [ROLE_SENIOR_HOUSEPARENT]; require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\BedService; use App\Services\RoomService; use App\Services\StudentService;
 $houseId = current_user()['houseId'] ?? null; flash('error', 'Senior Houseparents have overview-only access to beds.'); redirect(url('views/senior-houseparent/beds/index/index.php')); $id = sanitize($_GET['id'] ?? $_POST['id'] ?? ''); $bed = BedService::find($id); $room = $bed ? RoomService::find((string)($bed['roomId'] ?? '')) : null;
-if (!$bed || !$room || (string)($room['houseId'] ?? '') !== (string)$houseId) { flash('error', 'Bed not found in your assigned house.'); redirect(url('views/senior-houseparent/beds/index/index.php')); }
+if (!$bed || !$room || (string)($room['houseId'] ?? '') !== (string)$houseId) { flash('error', 'Bed not found.'); redirect(url('views/senior-houseparent/beds/index/index.php')); }
 $students = StudentService::all($houseId);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') { $result = BedService::assign($id, sanitize($_POST['studentId'] ?? '')); flash(!empty($result['success'])?'success':'error', $result['message']??'Unable to assign bed.'); if (!empty($result['success'])) redirect(url('views/senior-houseparent/beds/index/index.php')); }
 $pageTitle='Assign Bed'; $navItems=[['icon'=>'bi-grid-3x3-gap','label'=>'Beds','href'=>url('views/senior-houseparent/beds/index/index.php'),'active'=>true]]; require APP_ROOT.'/app/views/components/header/header.php'; require APP_ROOT.'/app/views/components/sidebar/sidebar.php';

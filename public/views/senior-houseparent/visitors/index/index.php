@@ -17,8 +17,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\VisitorService;
 
-$houseId = current_user()['houseId'] ?? null;
-$visitors = (new VisitorService())->byHouse($houseId);
+$visitors = (new VisitorService())->all();
 $insideVisitors = array_values(array_filter($visitors, fn($visitor) => ($visitor['status'] ?? '') === 'inside'));
 $pendingVisitors = array_values(array_filter($visitors, fn($visitor) => ($visitor['status'] ?? '') === 'pending'));
 $visitorSearch = strtolower(sanitize($_GET['search'] ?? ''));
@@ -58,7 +57,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
             <div>
                 <h4 class="mb-1 fw-bold text-dark"><i class="bi bi-people-fill text-primary me-2"></i>Visitor Log</h4>
-                <p class="text-muted mb-0">Track and manage visitor records for your house</p>
+                <p class="text-muted mb-0">Track and manage visitor records across all houses</p>
             </div>
             <div class="d-flex gap-2 flex-wrap">
                 <a href="<?= url('views/senior-houseparent/reports/visitors/visitors.php') ?>" class="btn btn-outline-primary btn-sm">
@@ -149,7 +148,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <tbody>
                         <?php if (empty($visitors)): ?>
                             <tr>
-                                <td colspan="6" class="text-center text-muted py-4"><i class="bi bi-inbox fs-3 d-block mb-2"></i>No visitors found for your house.</td>
+                                <td colspan="6" class="text-center text-muted py-4"><i class="bi bi-inbox fs-3 d-block mb-2"></i>No visitors found across the school.</td>
                             </tr>
                         <?php else: ?>
                             <?php foreach ($visitors as $visitor): ?>

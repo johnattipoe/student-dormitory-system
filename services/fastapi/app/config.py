@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic import field_validator
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
 
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[3] / ".env",
+        env_file=Path(os.getenv("FASTAPI_ENV_FILE", Path.cwd() / ".env")),
         env_file_encoding="utf-8",
         case_sensitive=False,
         env_prefix="FASTAPI_",

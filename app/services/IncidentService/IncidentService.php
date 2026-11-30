@@ -224,6 +224,23 @@ class IncidentService
         }
     }
 
+    public function highPriorityCount(): int
+    {
+        try {
+            return $this->firebase->count(
+                $this->collection,
+                [[
+                    'priority',
+                    'in',
+                    ['high', 'High', 'HIGH', 'critical', 'Critical', 'CRITICAL', 'urgent', 'Urgent', 'URGENT'],
+                ]]
+            );
+        } catch (\Throwable $e) {
+            error_log('High-priority incident count unavailable: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
     public function countSummary(): array
     {
         $result = [

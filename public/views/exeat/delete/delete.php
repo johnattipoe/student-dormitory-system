@@ -12,7 +12,7 @@ if (!defined('APP_ROOT')) {
     }
 }
 
-$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT, ROLE_STUDENT];
+$allowedRoles = [ROLE_ADMIN, ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_STUDENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\ExeatService;
@@ -25,6 +25,10 @@ $role = current_role() ?? '';
 $user = current_user() ?? [];
 $userId = current_user_id();
 $houseId = current_house_id();
+if ($role === ROLE_SENIOR_HOUSEPARENT) {
+    flash('error', 'Senior Houseparents cannot delete exeat records.');
+    redirect(url('views/exeat/index.php'));
+}
 $isStudent = $role === ROLE_STUDENT;
 
 $id = sanitize($_GET['id'] ?? $_POST['id'] ?? '');

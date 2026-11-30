@@ -17,56 +17,11 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\FirebaseService;
 use App\Services\UserService;
-use App\Services\StudentService;
-use App\Services\RoomService;
-use App\Services\HouseService;
 
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
-
-// Collect student and room IDs for house scoping
-$houseStudents = StudentService::all($houseId);
-$houseStudentIds = [];
-foreach ($houseStudents as $st) {
-    foreach ([$st['id'] ?? null, $st['studentId'] ?? null, $st['admissionNo'] ?? null, $st['userId'] ?? null, $st['uid'] ?? null] as $key) {
-        if ($key !== null && (string) $key !== '') {
-            $houseStudentIds[(string) $key] = true;
-        }
-    }
-}
-
-$houseRooms = RoomService::all($houseId);
-$houseRoomIds = [];
-foreach ($houseRooms as $rm) {
-    if (!empty($rm['id'])) {
-        $houseRoomIds[(string) $rm['id']] = true;
-    }
-}
-
-$currUser = current_user();
-$currUserIds = array_filter([(string) ($currUser['uid'] ?? ''), (string) ($currUser['id'] ?? '')]);
+$houseName = 'All Houses';
 
 $allLogs = FirebaseService::getInstance()->getCollection(COL_ACTIVITY_LOGS, [], 500);
-
-// Filter strictly to house
-$logs = array_values(array_filter($allLogs, function ($log) use ($houseId, $houseStudentIds, $currUserIds, $houseRoomIds) {
-    if (!empty($log['houseId']) && (string) $log['houseId'] === $houseId) return true;
-    if (!empty($log['house_id']) && (string) $log['house_id'] === $houseId) return true;
-    foreach (['userId', 'user_id', 'user', 'performedBy', 'actorId'] as $k) {
-        $actorId = (string) ($log[$k] ?? '');
-        if ($actorId !== '' && in_array($actorId, $currUserIds, true)) return true;
-    }
-    foreach (['studentId', 'student_id', 'targetId', 'target_id'] as $k) {
-        $targetId = (string) ($log[$k] ?? '');
-        if ($targetId !== '' && isset($houseStudentIds[$targetId])) return true;
-    }
-    foreach (['roomId', 'room_id'] as $k) {
-        $roomId = (string) ($log[$k] ?? '');
-        if ($roomId !== '' && isset($houseRoomIds[$roomId])) return true;
-    }
-    return false;
-}));
+$logs = $allLogs;
 
 usort($logs, function ($a, $b) {
     $tA = strtotime((string) ($a['timestamp'] ?? $a['createdAt'] ?? ''));

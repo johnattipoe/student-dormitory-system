@@ -92,6 +92,8 @@ class ExeatService
                 ROLE_HOUSE_MISTRESS,
                 ROLE_SENIOR_HOUSEPARENT,
             ], true);
+            $requiresSeniorApproval = $exeatType === 'external'
+                && in_array($createdByRole, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
             $recordData = [
                 'studentId' => $studentId,
                 'studentName' => $data['studentName'] ?? $this->studentName($student),
@@ -107,12 +109,12 @@ class ExeatService
                 'destination' => $destination,
                 'reason' => $reason,
                 'guardianPhone' => $data['guardianPhone'] ?? $student['guardianPhone'] ?? '',
-                'status' => $staffIssued ? 'departed' : 'pending',
+                'status' => $staffIssued && !$requiresSeniorApproval ? 'departed' : 'pending',
                 'requestedBy' => $requestedBy,
                 'createdByRole' => $createdByRole !== '' ? $createdByRole : null,
                 'createdAt' => $createdAt,
             ];
-            if ($staffIssued) {
+            if ($staffIssued && !$requiresSeniorApproval) {
                 $recordData['reviewedAt'] = $createdAt;
                 $recordData['reviewedBy'] = $requestedBy;
                 $recordData['departedAt'] = $createdAt;
@@ -120,9 +122,11 @@ class ExeatService
             }
             $id = $this->firebase->addDocument($this->collection, $recordData);
 
-            $message = $staffIssued
-                ? $typeLabel . ($exeatType === 'vacation' ? ' created successfully and marked as departed.' : ' exeat issued and marked as departed.')
-                : $typeLabel . ($exeatType === 'vacation' ? ' request submitted successfully.' : ' exeat request submitted successfully.');
+            $message = $requiresSeniorApproval
+                ? 'External exeat submitted for Senior Houseparent approval.'
+                : ($staffIssued
+                    ? $typeLabel . ($exeatType === 'vacation' ? ' created successfully and marked as departed.' : ' exeat issued and marked as departed.')
+                    : $typeLabel . ($exeatType === 'vacation' ? ' request submitted successfully.' : ' exeat request submitted successfully.'));
             return ['success' => true, 'message' => $message, 'id' => $id];
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => 'Unable to submit exeat request: ' . $e->getMessage()];
@@ -233,6 +237,14 @@ class ExeatService
         $record = $this->find($id);
         if (!$record) {
             return ['success' => false, 'message' => 'Exeat request was not found.'];
+        }
+
+        $exeatType = strtolower((string) ($record['exeatType'] ?? $record['type'] ?? 'external'));
+        if ($action === 'approve' && $exeatType !== 'external') {
+            return ['success' => false, 'message' => 'Only external exeats can be approved by a Senior Houseparent.'];
+        }
+        if ($action === 'depart' && $exeatType !== 'external') {
+            return ['success' => false, 'message' => 'Only approved external exeats can be marked as departed.'];
         }
 
         $currentStatus = strtolower((string) ($record['status'] ?? 'pending'));

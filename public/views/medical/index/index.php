@@ -34,14 +34,13 @@ $totalPages = max(1, (int) ceil($totalRecords / $limit));
 $page = min($page, $totalPages);
 $records = $medicalService->page($limit, ($page - 1) * $limit);
 $students = [];
-foreach ($records as $record) {
-    $studentId = (string) ($record['studentId'] ?? '');
-    if ($studentId === '' || array_key_exists($studentId, $students)) {
-        continue;
-    }
-
-    $student = StudentService::find($studentId);
-    if ($student !== null) {
+$studentIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $record): string => trim((string) ($record['studentId'] ?? '')),
+    $records
+))));
+foreach (StudentService::forIds($studentIds) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
         $studentName = trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? ''));
         $students[$studentId] = [
             'name' => $studentName !== '' ? $studentName : 'Unnamed student',

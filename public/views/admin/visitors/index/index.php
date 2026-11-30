@@ -66,14 +66,13 @@ $visitors = array_values(array_filter($allVisitors, function ($visitor) use ($se
         && ($statusFilter === '' || ($visitor['status'] ?? '') === $statusFilter);
 }));
 $students = [];
-foreach ($visitors as $visitor) {
-    $studentId = trim((string) ($visitor['studentId'] ?? ''));
-    if ($studentId === '' || array_key_exists($studentId, $students)) {
-        continue;
-    }
-
-    $student = StudentService::find($studentId);
-    if ($student !== null) {
+$visitorStudentIds = array_values(array_unique(array_filter(array_map(
+    static fn(array $visitor): string => trim((string) ($visitor['studentId'] ?? '')),
+    $visitors
+))));
+foreach (StudentService::forIds($visitorStudentIds) as $student) {
+    $studentId = trim((string) ($student['id'] ?? ''));
+    if ($studentId !== '') {
         $students[$studentId] = $student;
     }
 }

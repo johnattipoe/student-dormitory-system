@@ -59,6 +59,14 @@ $studentRecordId = static fn(array $student): string => (string) (
     ?? ''
 );
 
+$studentFormNumber = static function (array $student): string {
+    $formValue = trim((string) ($student['form'] ?? ''));
+    $form = strtolower($formValue !== '' ? $formValue : trim((string) ($student['level'] ?? '')));
+    return preg_match('/(?:^|\D)([123])(?:\D|$)/', $form, $matches) === 1
+        ? $matches[1]
+        : '';
+};
+
 $houseDataFor = static function (string $houseId): array {
     $rooms = RoomService::all($houseId);
     $roomIds = array_values(array_unique(array_filter(array_map(
@@ -70,19 +78,19 @@ $houseDataFor = static function (string $houseId): array {
 
     $bedsById = [];
     foreach (array_chunk($roomIds, 30) as $roomIdBatch) {
-        foreach ($firebase->getCollection(COL_BEDS, [['roomId', 'in', $roomIdBatch]], 150, 0, false) as $bed) {
+        foreach ($firebase->getAllCollection(COL_BEDS, [['roomId', 'in', $roomIdBatch]]) as $bed) {
             $bedsById[(string) ($bed['id'] ?? count($bedsById))] = $bed;
         }
     }
 
     $allocationsById = [];
     foreach ([ [['houseId', '=', $houseId]], [['house_id', '=', $houseId]] ] as $wheres) {
-        foreach ($firebase->getCollection(COL_ROOM_ALLOCATIONS, $wheres, 150, 0, false) as $allocation) {
+        foreach ($firebase->getAllCollection(COL_ROOM_ALLOCATIONS, $wheres) as $allocation) {
             $allocationsById[(string) ($allocation['id'] ?? count($allocationsById))] = $allocation;
         }
     }
     foreach (array_chunk($roomIds, 30) as $roomIdBatch) {
-        foreach ($firebase->getCollection(COL_ROOM_ALLOCATIONS, [['roomId', 'in', $roomIdBatch]], 150, 0, false) as $allocation) {
+        foreach ($firebase->getAllCollection(COL_ROOM_ALLOCATIONS, [['roomId', 'in', $roomIdBatch]]) as $allocation) {
             $allocationsById[(string) ($allocation['id'] ?? count($allocationsById))] = $allocation;
         }
     }
@@ -109,15 +117,9 @@ $studentsForHouse = static function (string $houseId, ?array $houseData = null) 
         }
     };
 
-    foreach (StudentService::all($houseId) as $student) {
+    foreach (StudentService::allRecords($houseId) as $student) {
         $addStudent($student);
     }
-    foreach (['house_id', 'assignedHouseId', 'assigned_house_id'] as $field) {
-        foreach ($firebase->getCollection(COL_STUDENTS, [[$field, '=', $houseId]], 150, 0, false) as $student) {
-            $addStudent($student);
-        }
-    }
-
     $assignedStudentIds = [];
     foreach ($houseData['beds'] as $bed) {
         $bedRoomId = (string) ($bed['roomId'] ?? '');
@@ -163,7 +165,16 @@ $studentsForHouse = static function (string $houseId, ?array $houseData = null) 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $selectedHouseId = sanitize($_POST['houseId'] ?? $assignedHouseId);
     if (($_POST['action'] ?? '') === 'mark_bulk_attendance') {
-        $eligibleStudents = $studentsForHouse($selectedHouseId);
+        $selectedFormNumber = sanitize($_POST['form'] ?? '');
+        if (!in_array($selectedFormNumber, ['1', '2', '3'], true)) {
+            flash('error', 'Please select Form 1, Form 2, or Form 3.');
+            redirect(base_url('index.php?route=/views/house-master/attendance/index/index.php'));
+        }
+
+        $eligibleStudents = array_values(array_filter(
+            $studentsForHouse($selectedHouseId),
+            static fn(array $student): bool => $studentFormNumber($student) === $selectedFormNumber
+        ));
         $eligibleStudentIds = array_fill_keys(array_filter(array_map($studentRecordId, $eligibleStudents)), true);
         $studentIds = array_values(array_unique(array_filter(array_map(
             static fn($studentId): string => sanitize((string) $studentId),
@@ -246,6 +257,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $pageTitle = 'House Attendance';
 $date = sanitize($_GET['date'] ?? date('Y-m-d'));
+$selectedFormNumber = sanitize($_GET['form'] ?? '');
+if (!in_array($selectedFormNumber, ['1', '2', '3'], true)) {
+    $selectedFormNumber = '';
+}
+$bulkStatus = sanitize($_GET['status'] ?? 'present');
+if (!in_array($bulkStatus, ['present', 'absent', 'late', 'excused'], true)) {
+    $bulkStatus = 'present';
+}
 $selectedHouseId = sanitize($_GET['houseId'] ?? $assignedHouseId);
 if (!array_key_exists($selectedHouseId, $assignedHouses)) {
     $selectedHouseId = array_key_first($assignedHouses) ?? '';
@@ -255,12 +274,27 @@ $houseData = $selectedHouseId !== ''
     ? $houseDataFor($selectedHouseId)
     : ['roomIdSet' => [], 'beds' => [], 'allocations' => []];
 $students = $studentsForHouse($selectedHouseId, $houseData);
+$bulkStudents = $selectedFormNumber === ''
+    ? []
+    : array_values(array_filter(
+        $students,
+        static fn(array $student): bool => $studentFormNumber($student) === $selectedFormNumber
+    ));
 $beds = $houseData['beds'];
 $bedMap = [];
 foreach ($beds as $bed) {
     $bedMap[(string) ($bed['studentId'] ?? '')] = (string) ($bed['bedNumber'] ?? '—');
 }
 $attendance = AttendanceService::forDate($date, $selectedHouseId !== '' ? $selectedHouseId : null);
+$printableAttendanceStatuses = ['present', 'absent', 'late'];
+$printableAttendanceCount = count(array_filter(
+    $attendance,
+    static fn(array $record): bool => in_array(
+        strtolower((string) ($record['status'] ?? 'present')),
+        $printableAttendanceStatuses,
+        true
+    )
+));
 $markedByNames = [];
 $userService = new UserService();
 foreach ($attendance as $record) {
@@ -300,11 +334,11 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
 ?>
 <div class="main-content">
     <?php require APP_ROOT . '/app/views/components/navbar/navbar.php'; ?>
-    <?php require APP_ROOT . '/app/views/components/alerts/alerts.php'; ?>
+    <div class="no-print"><?php require APP_ROOT . '/app/views/components/alerts/alerts.php'; ?></div>
     <div class="content-wrapper">
 
         <!-- Page Hero -->
-        <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+        <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3 no-print">
             <div>
                 <h4 class="mb-1 fw-bold text-dark">
                     <i class="bi bi-calendar-check-fill text-success me-2"></i>House Attendance Roll Call
@@ -338,12 +372,19 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     data-filename="house-attendance-<?= e($date) ?>.csv">
                     <i class="bi bi-filetype-csv me-1"></i> Export CSV
                 </button>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="houseAttendancePrintButton" onclick="window.print()">
+                    <i class="bi bi-printer me-1"></i> Print Attendance
+                </button>
             </div>
         </div>
-        <div id="houseAttendanceExportError" class="alert alert-danger d-none" role="alert"></div>
+        <div id="houseAttendanceExportError" class="alert alert-danger d-none no-print" role="alert"></div>
+        <div class="attendance-print-heading">
+            <h2 class="mb-1">House Attendance</h2>
+            <p class="mb-0"><?= e($assignedHouses[$selectedHouseId]['name'] ?? 'Assigned house') ?> &middot; <?= e($date) ?></p>
+        </div>
 
         <!-- KPI Stats Cards -->
-        <div class="row g-3 mb-4">
+        <div class="row g-3 mb-4 no-print">
             <div class="col-sm-6 col-lg-4">
                 <div class="card stat-card h-100 p-3 border-start border-4 border-success shadow-sm">
                     <div class="d-flex justify-content-between align-items-start">
@@ -385,10 +426,10 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         </div>
 
         <!-- Attendance Table -->
-        <div class="card stat-card shadow-sm border-0">
+        <div class="card stat-card shadow-sm border-0" id="houseAttendanceTableCard">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h6 class="mb-0 fw-bold"><i class="bi bi-clock-history me-2 text-success"></i>Roll Call Records for <?= e($date) ?></h6>
-                <span class="small text-muted"><?= count($attendance) ?> record(s)</span>
+                <span class="small text-muted no-print"><?= count($attendance) ?> record(s)</span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
@@ -400,12 +441,12 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                 <th>Bed Space</th>
                                 <th>Attendance Status</th>
                                 <th>Marked By</th>
-                                <th class="text-end">Actions</th>
+                                <th class="text-end attendance-actions-column">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($attendance)): ?>
-                                <tr>
+                                <tr class="attendance-empty-screen-row">
                                     <td colspan="6" class="text-center text-muted py-4">No attendance records submitted for this date.</td>
                                 </tr>
                             <?php else: ?>
@@ -428,7 +469,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                     };
                                     $rId = (string)($record['id'] ?? '');
                                     ?>
-                                    <tr>
+                                    <tr class="<?= in_array($st, $printableAttendanceStatuses, true) ? 'attendance-printable' : 'attendance-not-printable' ?>">
                                         <td><?= e($record['date'] ?? '-') ?></td>
                                         <td>
                                             <strong class="text-dark d-block"><?= e(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? '')) ?: e($record['studentId'] ?? '-') ?></strong>
@@ -437,13 +478,18 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                         <td><span class="badge bg-light text-dark border">Bed <?= e($bedMap[(string) ($record['studentId'] ?? '')] ?? '—') ?></span></td>
                                         <td><span class="badge <?= $badge ?>"><?= ucfirst(e($st)) ?></span></td>
                                         <td><small class="text-muted"><i class="bi bi-person me-1"></i><?= e($markedByNames[(string) ($record['markedBy'] ?? '')] ?? ($record['markedBy'] ?? '—')) ?></small></td>
-                                        <td class="text-end text-nowrap">
+                                        <td class="text-end text-nowrap attendance-actions-cell">
                                             <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#houseAttendanceViewModal-<?= e($rId) ?>" title="View"><i class="bi bi-eye"></i></button>
                                             <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#houseAttendanceEditModal-<?= e($rId) ?>" title="Edit"><i class="bi bi-pencil"></i></button>
                                             <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#houseAttendanceDeleteModal-<?= e($rId) ?>" title="Delete"><i class="bi bi-trash"></i></button>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
+                            <?php endif; ?>
+                            <?php if ($printableAttendanceCount === 0): ?>
+                                <tr class="attendance-print-only-row">
+                                    <td colspan="6" class="text-center text-muted py-4">No present, absent, or late attendance records for this date.</td>
+                                </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
@@ -507,33 +553,50 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         </div>
     </div>
 </div>
-<div class="modal fade" id="houseBulkAttendanceModal" tabindex="-1" aria-hidden="true" data-open-on-load="<?= !empty($_GET['openBulkAttendance']) ? 'true' : 'false' ?>">
+<form id="houseAttendanceFormFilterForm" method="GET" action="<?= e(base_url('index.php')) ?>">
+    <input type="hidden" name="route" value="/views/house-master/attendance/index/index.php">
+    <input type="hidden" name="houseId" value="<?= e($selectedHouseId) ?>">
+    <input type="hidden" name="openBulkAttendance" value="1">
+</form>
+<div class="modal fade" id="houseBulkAttendanceModal" tabindex="-1" aria-hidden="true" data-open-on-load="<?= !empty($_GET['openBulkAttendance']) || $selectedFormNumber !== '' ? 'true' : 'false' ?>">
     <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
         <div class="modal-content">
-            <form method="POST" action="<?= url('views/house-master/attendance/index/index.php') ?>" data-disable-loading="true">
+            <form method="POST" action="<?= url('views/house-master/attendance/index/index.php') ?>" class="house-attendance-bulk-form" data-disable-loading="true">
                 <input type="hidden" name="action" value="mark_bulk_attendance">
                 <input type="hidden" name="houseId" value="<?= e($selectedHouseId) ?>">
+                <input type="hidden" name="date" value="<?= e($date) ?>">
+                <input type="hidden" name="status" value="<?= e($bulkStatus) ?>">
+                <input type="hidden" name="form" value="<?= e($selectedFormNumber) ?>">
                 <div class="modal-header">
                     <h5 class="modal-title"><i class="bi bi-check2-square me-2 text-success"></i>Bulk Roll Call</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-3 mb-3">
-                        <div class="col-md-4">
+                        <div class="col-md-6">
                             <label class="form-label fw-semibold">Dormitory House</label>
                             <input type="text" class="form-control" value="<?= e($assignedHouses[$selectedHouseId]['name'] ?? 'Assigned house') ?>" readonly>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-6">
                             <label class="form-label fw-semibold">Attendance Date</label>
-                            <input type="date" name="date" class="form-control" value="<?= e($date) ?>" required>
+                            <input type="date" name="date" form="houseAttendanceFormFilterForm" class="form-control" value="<?= e($date) ?>" required>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-6">
                             <label class="form-label fw-semibold">Mark Status As</label>
-                            <select name="status" class="form-select" required>
-                                <option value="present">Present</option>
-                                <option value="absent">Absent</option>
-                                <option value="late">Late</option>
-                                <option value="excused">Excused / Exeat</option>
+                            <select name="status" form="houseAttendanceFormFilterForm" class="form-select" required>
+                                <option value="present" <?= $bulkStatus === 'present' ? 'selected' : '' ?>>Present</option>
+                                <option value="absent" <?= $bulkStatus === 'absent' ? 'selected' : '' ?>>Absent</option>
+                                <option value="late" <?= $bulkStatus === 'late' ? 'selected' : '' ?>>Late</option>
+                                <option value="excused" <?= $bulkStatus === 'excused' ? 'selected' : '' ?>>Excused / Exeat</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="houseAttendanceFormFilter" class="form-label fw-semibold">Form</label>
+                            <select name="form" id="houseAttendanceFormFilter" form="houseAttendanceFormFilterForm" class="form-select" onchange="this.form.submit()" required>
+                                <option value="">Select a form to show students</option>
+                                <option value="1" <?= $selectedFormNumber === '1' ? 'selected' : '' ?>>Form 1</option>
+                                <option value="2" <?= $selectedFormNumber === '2' ? 'selected' : '' ?>>Form 2</option>
+                                <option value="3" <?= $selectedFormNumber === '3' ? 'selected' : '' ?>>Form 3</option>
                             </select>
                         </div>
                     </div>
@@ -549,8 +612,12 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                             <tbody>
                                 <?php if (empty($students)): ?>
                                     <tr><td colspan="3" class="text-center text-muted py-4">No students are assigned to this house.</td></tr>
+                                <?php elseif ($selectedFormNumber === ''): ?>
+                                    <tr><td colspan="3" class="text-center text-muted py-4">Select a form above to display its students.</td></tr>
+                                <?php elseif (empty($bulkStudents)): ?>
+                                    <tr><td colspan="3" class="text-center text-muted py-4">No students found for Form <?= e($selectedFormNumber) ?>.</td></tr>
                                 <?php else: ?>
-                                    <?php foreach ($students as $student): ?>
+                                    <?php foreach ($bulkStudents as $student): ?>
                                         <?php $bulkStudentId = $studentRecordId($student); ?>
                                         <?php if ($bulkStudentId === '') continue; ?>
                                         <tr>
@@ -563,6 +630,9 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                             </tbody>
                         </table>
                     </div>
+                    <?php if ($selectedFormNumber !== '' && !empty($bulkStudents)): ?>
+                        <p class="small text-muted mt-2 mb-0"><?= count($bulkStudents) ?> student(s) in Form <?= e($selectedFormNumber) ?>.</p>
+                    <?php endif; ?>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -578,6 +648,77 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
     <div class="modal fade" id="houseAttendanceEditModal-<?= e($modalAttendanceId) ?>" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form method="POST" action="<?= url('views/house-master/attendance/edit/edit.php?id=' . urlencode($modalAttendanceId)) ?>"><div class="modal-header"><h5 class="modal-title">Edit Attendance</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><input type="hidden" name="id" value="<?= e($modalAttendanceId) ?>"><label class="form-label">Date</label><input type="date" name="date" class="form-control mb-3" value="<?= e($record['date'] ?? date('Y-m-d')) ?>"><label class="form-label">Status</label><select name="status" class="form-select"><option value="present" <?= $modalAttendanceStatus === 'present' ? 'selected' : '' ?>>Present</option><option value="absent" <?= $modalAttendanceStatus === 'absent' ? 'selected' : '' ?>>Absent</option><option value="late" <?= $modalAttendanceStatus === 'late' ? 'selected' : '' ?>>Late</option><option value="excused" <?= $modalAttendanceStatus === 'excused' ? 'selected' : '' ?>>Excused</option></select></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary">Save changes</button></div></form></div></div></div>
     <div class="modal fade" id="houseAttendanceDeleteModal-<?= e($modalAttendanceId) ?>" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header border-0"><h5 class="modal-title text-danger">Delete Attendance</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p class="mb-0">Delete the attendance record for <strong><?= e(trim(($modalAttendanceStudentRecord['firstName'] ?? '') . ' ' . ($modalAttendanceStudentRecord['lastName'] ?? '')) ?: ($record['studentId'] ?? 'Student')) ?></strong>?</p></div><div class="modal-footer border-0"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button><form method="POST" action="<?= url('views/house-master/attendance/delete/delete.php?id=' . urlencode($modalAttendanceId)) ?>"><input type="hidden" name="id" value="<?= e($modalAttendanceId) ?>"><button type="submit" class="btn btn-danger">Delete</button></form></div></div></div></div>
 <?php endforeach; ?>
+<style>
+.house-attendance-bulk-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.house-attendance-bulk-form .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.attendance-print-heading {
+    display: none;
+}
+
+.attendance-print-only-row {
+    display: none;
+}
+
+@media print {
+    @page {
+        margin: 15mm;
+    }
+
+    #mainSidebar,
+    .topbar,
+    .no-print,
+    .attendance-actions-column,
+    .attendance-actions-cell,
+    .modal,
+    .modal-backdrop {
+        display: none !important;
+    }
+
+    .main-content,
+    .content-wrapper {
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    .attendance-print-heading {
+        display: block !important;
+        margin-bottom: 1rem;
+    }
+
+    #houseAttendanceTableCard {
+        border: 0 !important;
+        box-shadow: none !important;
+    }
+
+    #houseAttendanceTableCard .table-responsive {
+        overflow: visible !important;
+    }
+
+    #houseAttendanceTableCard .attendance-not-printable {
+        display: none !important;
+    }
+
+    #houseAttendanceTableCard .attendance-empty-screen-row {
+        display: none !important;
+    }
+
+    #houseAttendanceTableCard .attendance-print-only-row {
+        display: table-row !important;
+    }
+}
+</style>
 <script>
 document.querySelectorAll('#houseQuickAttendanceModal, #houseBulkAttendanceModal').forEach(function (modal) {
     modal.dataset.disableLoading = 'true';
@@ -590,7 +731,7 @@ document.querySelectorAll('.modal[data-open-on-load="true"]').forEach(function (
 
 document.getElementById('selectAllHouseAttendanceStudents').addEventListener('change', function () {
     document.querySelectorAll('.house-attendance-student-checkbox').forEach(function (checkbox) {
-        checkbox.checked = this.checked;
+        checkbox.checked = this.checked && !checkbox.closest('tr').classList.contains('d-none');
     }, this);
 });
 

@@ -18,30 +18,15 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\HouseService;
 use App\Services\RoomService;
 use App\Services\StudentService;
-use App\Services\FirebaseService;
+use App\Services\UserService;
 
-$user = current_user() ?? [];
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
-
-$houseStaffById = [];
-if ($houseId !== '') {
-    $firebase = FirebaseService::getInstance();
-    foreach (['houseId', 'house_id'] as $field) {
-        foreach ($firebase->getCollection(COL_USERS, [[$field, '=', $houseId]], 150, 0, false) as $staff) {
-            $houseStaffById[(string) ($staff['id'] ?? '')] = $staff;
-        }
-    }
-}
-$houseStaff = array_values(array_filter($houseStaffById, function ($u) use ($houseId) {
-    $uHouse = (string) ($u['houseId'] ?? $u['house_id'] ?? '');
-    $role = (string) ($u['role'] ?? '');
-    return $uHouse === $houseId && in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT], true);
+$houses = HouseService::all();
+$houseStaff = array_values(array_filter((new UserService())->all(), static function (array $staff): bool {
+    return in_array((string) ($staff['role'] ?? ''), [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS, ROLE_SENIOR_HOUSEPARENT], true);
 }));
 
-$studentCount = $houseId !== '' ? StudentService::count($houseId) : 0;
-$roomStats = $houseId !== '' ? RoomService::occupancyStats($houseId) : ['rooms' => 0, 'capacity' => 0, 'occupied' => 0, 'vacant' => 0, 'occupancyRate' => 0];
+$studentCount = StudentService::count();
+$roomStats = RoomService::occupancyStats();
 
 $pageTitle = 'House Overview & Team';
 $navItems = [
@@ -58,8 +43,8 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
     <div class="content-wrapper">
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
             <div>
-                <h5 class="mb-1"><?= e($houseName) ?> — Dormitory Details & Staff Team</h5>
-                <p class="text-muted mb-0">Overview of house infrastructure, room statistics, and assigned house staff.</p>
+                <h5 class="mb-1">School-wide Dormitory Overview & Staff Team</h5>
+                <p class="text-muted mb-0">Overview of all houses, room statistics, and dormitory staff.</p>
             </div>
             <a class="btn btn-outline-secondary btn-sm" href="<?= url('views/senior-houseparent/profile/index.php') ?>">
                 <i class="bi bi-arrow-left me-1"></i> Back to Profile
@@ -102,31 +87,31 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
         <div class="row g-4 mb-4">
             <div class="col-lg-6">
                 <div class="card stat-card p-4 h-100">
-                    <h6 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-building me-2 text-primary"></i> House Infrastructure & Location</h6>
-                    <dl class="row mb-0">
-                        <dt class="col-sm-4 text-muted">House Name</dt>
-                        <dd class="col-sm-8 fw-bold text-primary"><?= e($houseName) ?></dd>
-
-                        <dt class="col-sm-4 text-muted">Gender Type</dt>
-                        <dd class="col-sm-8"><?= e(ucfirst((string)($house['gender'] ?? $house['type'] ?? 'General'))) ?></dd>
-
-                        <dt class="col-sm-4 text-muted">Building Block</dt>
-                        <dd class="col-sm-8"><?= e($house['block'] ?? $house['location'] ?? 'Main Dormitory Complex') ?></dd>
-
-                        <dt class="col-sm-4 text-muted">Floors / Levels</dt>
-                        <dd class="col-sm-8"><?= e((string)($house['floors'] ?? 'Ground & 1st Floor')) ?></dd>
-
-                        <dt class="col-sm-4 text-muted">Description</dt>
-                        <dd class="col-sm-8"><?= e($house['description'] ?? 'Official residential hall for boarding students.') ?></dd>
-                    </dl>
+                    <h6 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-building me-2 text-primary"></i> Dormitory Houses</h6>
+                    <?php if (empty($houses)): ?>
+                        <p class="text-muted mb-0">No houses have been configured.</p>
+                    <?php else: ?>
+                        <div class="list-group list-group-flush">
+                            <?php foreach ($houses as $house): ?>
+                                <?php $name = (string) ($house['name'] ?? $house['id'] ?? 'House'); ?>
+                                <div class="list-group-item px-0 py-2">
+                                    <strong><?= e($name) ?></strong>
+                                    <div class="small text-muted">
+                                        <?= e(ucfirst((string) ($house['gender'] ?? $house['type'] ?? 'General'))) ?>
+                                        / <?= e($house['block'] ?? $house['location'] ?? 'Main Dormitory Complex') ?>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
                 </div>
             </div>
 
             <div class="col-lg-6">
                 <div class="card stat-card p-4 h-100">
-                    <h6 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-people me-2 text-primary"></i> House Management & Staff Team</h6>
+                    <h6 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-people me-2 text-primary"></i> Dormitory Staff Across School</h6>
                     <?php if (empty($houseStaff)): ?>
-                        <p class="text-muted mb-0">No other staff members assigned to this house.</p>
+                        <p class="text-muted mb-0">No dormitory staff found.</p>
                     <?php else: ?>
                         <div class="list-group list-group-flush">
                             <?php foreach ($houseStaff as $staff): ?>

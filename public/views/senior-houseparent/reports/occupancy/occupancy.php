@@ -16,14 +16,11 @@ $allowedRoles = [ROLE_SENIOR_HOUSEPARENT];
 require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\RoomService;
-use App\Services\HouseService;
 
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'All Houses';
 
-$rooms = RoomService::all($houseId);
-$stats = RoomService::occupancyStats($houseId);
+$rooms = RoomService::all();
+$stats = RoomService::occupancyStats();
 
 $pageTitle = 'Room & Bed Occupancy Report';
 $navItems = [
@@ -94,7 +91,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <tbody>
                         <?php if (empty($rooms)): ?>
                             <tr>
-                                <td colspan="7" class="text-center text-muted py-4">No rooms configured for this house.</td>
+                                <td colspan="7" class="text-center text-muted py-4">No rooms are configured across the school.</td>
                             </tr>
                         <?php else: ?>
                             <?php foreach ($rooms as $room): ?>

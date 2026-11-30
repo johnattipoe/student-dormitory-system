@@ -18,31 +18,29 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\StudentService;
 use App\Services\RoomService;
 
-$houseId = trim((string) (current_user()['houseId'] ?? current_user()['house_id'] ?? ''));
+$houseId = null;
 $studentSearch = strtolower(sanitize($_GET['search'] ?? ''));
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $limit = max(1, min(150, (int) ($_GET['limit'] ?? app_config()['pagination_per_page'] ?? 25)));
 $students = [];
 $studentStats = ['total' => 0, 'active' => 0, 'assignedRooms' => 0];
 
-if ($houseId !== '') {
-    if ($studentSearch !== '') {
-        $students = StudentService::all($houseId);
-        $students = array_values(array_filter($students, function ($student) use ($studentSearch) {
-            $haystack = strtolower(trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? '') . ' ' . ($student['admissionNo'] ?? '') . ' ' . ($student['class'] ?? '') . ' ' . ($student['course'] ?? '')));
-            return str_contains($haystack, $studentSearch);
-        }));
-        $studentStats = [
-            'total' => count($students),
-            'active' => count(array_filter($students, static fn($student) => ($student['status'] ?? '') === 'active')),
-            'assignedRooms' => count(array_filter($students, static fn($student) => !empty($student['roomId']))),
-        ];
-    } else {
-        $studentStats = StudentService::stats($houseId);
-    }
+if ($studentSearch !== '') {
+    $students = StudentService::all();
+    $students = array_values(array_filter($students, function ($student) use ($studentSearch) {
+        $haystack = strtolower(trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? '') . ' ' . ($student['admissionNo'] ?? '') . ' ' . ($student['class'] ?? '') . ' ' . ($student['course'] ?? '')));
+        return str_contains($haystack, $studentSearch);
+    }));
+    $studentStats = [
+        'total' => count($students),
+        'active' => count(array_filter($students, static fn($student) => ($student['status'] ?? '') === 'active')),
+        'assignedRooms' => count(array_filter($students, static fn($student) => !empty($student['roomId']))),
+    ];
+} else {
+    $studentStats = StudentService::stats();
 }
 
-$rooms = $houseId !== '' ? RoomService::all($houseId) : [];
+$rooms = RoomService::all();
 $roomMap = [];
 foreach ($rooms as $room) {
     $roomMap[(string) ($room['id'] ?? '')] = (string) ($room['roomNumber'] ?? $room['id'] ?? '');
@@ -56,7 +54,7 @@ $totalPages = max(1, (int) ceil($totalStudents / $limit));
 $page = min($page, $totalPages);
 $students = $studentSearch !== ''
     ? array_slice($students, ($page - 1) * $limit, $limit)
-    : ($houseId !== '' ? StudentService::page($houseId, $limit, $page) : []);
+    : StudentService::page(null, $limit, $page);
 
 $pageTitle = 'Senior Houseparent Students';
 $navItems = [

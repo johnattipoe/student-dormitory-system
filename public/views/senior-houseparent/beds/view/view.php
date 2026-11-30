@@ -19,16 +19,16 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\BedService; use App\Services\RoomService;
 use App\Services\StudentService;
 
-$houseId = current_user()['houseId'] ?? null;
+$houseId = null;
 $id = sanitize($_GET['id'] ?? '');
 $bed = $id !== '' ? BedService::find($id) : null;
 $room = $bed && !empty($bed['roomId']) ? RoomService::find((string) $bed['roomId']) : null;
-if (!$bed || !$room || !$houseId || (string) ($room['houseId'] ?? '') !== (string) $houseId) {
-    flash('error', 'Bed not found in your assigned house.');
+if (!$bed || !$room || ($houseId && (string) ($room['houseId'] ?? '') !== (string) $houseId)) {
+    flash('error', 'Bed not found.');
     redirect(url('views/senior-houseparent/beds/index/index.php'));
 }
 $student = !empty($bed['studentId']) ? StudentService::find((string)$bed['studentId']) : null;
-if ($student && (string) ($student['houseId'] ?? '') !== (string) $houseId) {
+if ($student && $houseId && (string) ($student['houseId'] ?? '') !== (string) $houseId) {
     $student = null;
 }
 $pageTitle='Bed Details'; 

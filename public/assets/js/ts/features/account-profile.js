@@ -43,7 +43,7 @@ function initialiseProfileDraft(form) {
         window.localStorage.removeItem(profileDraftKey);
     });
 }
-SDS.onPageLoad(() => {
+document.addEventListener('DOMContentLoaded', () => {
     const form = getProfileForm();
     if (form)
         initialiseProfileDraft(form);

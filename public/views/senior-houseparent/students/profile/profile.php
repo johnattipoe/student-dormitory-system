@@ -22,12 +22,8 @@ use App\Services\AttendanceService;
 use App\Services\IncidentService;
 
 $studentId = sanitize($_GET['studentId'] ?? '');
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$student = $studentId !== '' && $houseId !== '' ? StudentService::find($studentId) : null;
-if ($student && (string) ($student['houseId'] ?? '') !== $houseId) {
-    $student = null;
-}
-$students = $student || $houseId === '' ? [] : StudentService::all($houseId);
+$student = $studentId !== '' ? StudentService::find($studentId) : null;
+$students = $student ? [] : StudentService::all();
 $room = ($student && !empty($student['roomId'])) ? RoomService::find((string) $student['roomId']) : null;
 $roomName = $room['roomNumber'] ?? ($student['roomId'] ?? '—');
 $houseId = (string) ($student['houseId'] ?? '');

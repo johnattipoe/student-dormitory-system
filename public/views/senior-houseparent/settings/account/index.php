@@ -41,7 +41,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <div class="mb-3"><label class="form-label fw-semibold" for="phone">Phone</label><input class="form-control" id="phone" name="phone" value="<?= e($user['phone'] ?? '') ?>"></div>
                     <div class="mb-3"><label class="form-label fw-semibold">Email</label><input class="form-control" value="<?= e($user['email'] ?? 'Not provided') ?>" readonly></div>
                     <div class="mb-3"><label class="form-label fw-semibold">Role</label><input class="form-control" value="Senior Houseparent" readonly></div>
-                    <div class="mb-3"><label class="form-label fw-semibold">House</label><input class="form-control" value="<?= e($user['houseName'] ?? $user['houseId'] ?? 'Not assigned') ?>" readonly></div>
+                    <div class="mb-3"><label class="form-label fw-semibold">Dormitory Coverage</label><input class="form-control" value="School-wide" readonly></div>
                     <div class="text-end"><button type="submit" class="btn btn-primary"><i class="bi bi-check2 me-1"></i>Save Account</button></div>
                 </form>
             </div>

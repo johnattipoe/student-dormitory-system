@@ -24,17 +24,15 @@ use App\Services\HouseService;
 use App\Services\MedicalService;
 
 $date = sanitize($_GET['date'] ?? date('Y-m-d'));
-$houseId = (string) (current_user()['houseId'] ?? current_user()['house_id'] ?? '');
-$house = $houseId !== '' ? HouseService::find($houseId) : null;
-$houseName = $house['name'] ?? ($houseId ?: 'Assigned House');
+$houseName = 'All Houses';
 
-$students = StudentService::all($houseId);
+$students = StudentService::all();
 $studentIds = array_fill_keys(array_filter(array_map(fn($s) => (string)($s['id'] ?? ''), $students)), true);
 
-$incidents = (new IncidentService())->byHouse($houseId, false, $students);
-$summary = AttendanceService::summary($date, $houseId);
-$roomStats = RoomService::occupancyStats($houseId);
-$visitors = (new VisitorService())->byHouse($houseId, $students);
+$incidents = (new IncidentService())->all();
+$summary = AttendanceService::summary($date);
+$roomStats = RoomService::occupancyStats();
+$visitors = (new VisitorService())->all();
 $visitorInside = count(array_filter($visitors, fn($v) => ($v['status'] ?? '') === 'inside'));
 $visitorCheckedOut = count(array_filter($visitors, fn($v) => ($v['status'] ?? '') === 'checked_out'));
 
@@ -75,7 +73,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
     <div class="content-wrapper">
         <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div>
-                <h5 class="mb-1">House Reports & Analytics (<?= e($houseName) ?>)</h5>
+                <h5 class="mb-1">School-wide Reports & Analytics (<?= e($houseName) ?>)</h5>
                 <p class="text-muted mb-0">Operational summary and dormitory performance for <?= e(date('F d, Y', strtotime($date))) ?>.</p>
             </div>
             <form method="GET" class="d-flex gap-2 align-items-center">

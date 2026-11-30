@@ -50,6 +50,6 @@ function initialiseSettingsDraft(form) {
         window.localStorage.removeItem(settingsDraftKey);
     });
 }
-SDS.onPageLoad(() => {
+document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-ts-settings-form]').forEach(initialiseSettingsDraft);
 });

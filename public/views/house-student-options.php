@@ -20,8 +20,11 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\StudentService;
 
 $user = current_user() ?? [];
+$role = (string) ($user['role'] ?? '');
 $houseId = trim((string) ($user['houseId'] ?? $user['house_id'] ?? ''));
-$students = $houseId !== '' ? StudentService::all($houseId) : [];
+$students = $role === ROLE_SENIOR_HOUSEPARENT
+    ? StudentService::all()
+    : ($houseId !== '' ? StudentService::all($houseId) : []);
 $options = [];
 
 foreach ($students as $student) {

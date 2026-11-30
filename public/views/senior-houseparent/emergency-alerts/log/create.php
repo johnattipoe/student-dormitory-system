@@ -14,12 +14,11 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 
 use App\Services\FirebaseService;
 use App\Services\StudentService;
+use App\Services\HouseService;
 
 $user = current_user() ?? [];
 $userId = current_user_id();
 $userName = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? '')))) ?: 'Senior Houseparent';
-$houseId = (string) ($user['houseId'] ?? $user['house_id'] ?? '');
-
 $firebase = FirebaseService::getInstance();
 $contacts = $_SERVER['REQUEST_METHOD'] === 'POST'
     ? []
@@ -51,13 +50,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($contactName === '') $errors['contactName'] = 'Contact or agency name is required.';
     if ($notes === '') $errors['notes'] = 'Incident call summary and notes are required.';
-    if ($studentId !== '' && (!$student || (string) ($student['houseId'] ?? '') !== $houseId)) {
-        $errors['studentId'] = 'Select a student assigned to your house.';
+    if ($studentId !== '' && !$student) {
+        $errors['studentId'] = 'Select a valid student.';
     }
 
     if (empty($errors)) {
         try {
             $studentName = trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? ''));
+            $houseId = (string) ($student['houseId'] ?? '');
+            $house = $houseId !== '' ? HouseService::find($houseId) : null;
+            $houseName = $house['name'] ?? ($houseId !== '' ? $houseId : null);
 
             $incidentData = [
                 'contactName' => $contactName,
@@ -67,7 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'actionTaken' => $actionTaken,
                 'studentId' => $studentId ?: null,
                 'studentName' => $studentName ?: null,
-                'houseId' => $houseId ?: null,
+                'houseId' => $houseId !== '' ? $houseId : null,
                 'triggeredBy' => $userId,
                 'triggeredByName' => $userName . ' (Senior Houseparent)',
                 'triggeredAt' => date(DATE_ATOM),
@@ -77,19 +79,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $firebase->addDocument('emergency_incidents', array_filter($incidentData, fn($v) => $v !== null && $v !== ''));
 
             // Also record to activity logs
-            $firebase->addDocument(COL_ACTIVITY_LOGS, [
+            $activityLog = [
                 'event' => 'Emergency Call Logged',
                 'action' => 'Emergency Call: ' . $contactName,
                 'type' => 'emergency_call',
                 'details' => 'Called ' . $contactName . ' (' . $contactPhone . ') — ' . $notes,
-                'houseId' => $houseId,
+                'houseId' => $houseId !== '' ? $houseId : null,
+                'houseName' => $houseName,
+                'studentId' => $studentId !== '' ? $studentId : null,
+                'studentName' => $studentName !== '' ? $studentName : null,
                 'userId' => $userId,
                 'userName' => $userName . ' (Senior Houseparent)',
                 'performedBy' => $userId,
                 'performedByName' => $userName . ' (Senior Houseparent)',
                 'ip' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1',
                 'timestamp' => date(DATE_ATOM),
-            ]);
+            ];
+            $firebase->addDocument(COL_ACTIVITY_LOGS, array_filter($activityLog, fn($value) => $value !== null && $value !== ''));
 
             flash('success', 'Emergency call record logged successfully.');
             redirect(url('views/senior-houseparent/emergency-alerts/index.php'));
@@ -146,8 +152,8 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
 
                 <div class="col-md-6">
                     <label class="form-label fw-bold" for="studentId">Involved Student (Optional)</label>
-                    <select class="form-select" id="studentId" name="studentId" data-house-student-options="<?= e(url('views/house-student-options.php')) ?>" data-placeholder="— None / Dormitory-Wide Incident —">
-                        <option value="">— None / Dormitory-Wide Incident —</option>
+                    <select class="form-select" id="studentId" name="studentId" data-house-student-options="<?= e(url('views/house-student-options.php')) ?>" data-placeholder="— None / School-wide Incident —">
+                        <option value="">— None / School-wide Incident —</option>
                     </select>
                 </div>
 

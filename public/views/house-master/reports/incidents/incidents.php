@@ -51,10 +51,51 @@ foreach ($incidents as $incident) {
 }
 
 $userMap = [];
+$reporterStudentMap = [];
 $userService = new UserService();
 $firebase = FirebaseService::getInstance();
+$reporterIds = array_values(array_unique(array_filter(array_map(
+    static function (array $incident): string {
+        if (!empty($incident['reportedByName']) && !str_starts_with((string) $incident['reportedByName'], 'Staff/User')) {
+            return '';
+        }
+        return trim((string) ($incident['reportedBy'] ?? $incident['reported_by'] ?? $incident['userId'] ?? ''));
+    },
+    $incidents
+))));
+foreach ($students as $student) {
+    $studentName = trim(($student['firstName'] ?? '') . ' ' . ($student['lastName'] ?? ''));
+    if ($studentName === '') {
+        continue;
+    }
+    $admission = !empty($student['admissionNo']) ? ' [' . $student['admissionNo'] . ']' : '';
+    $label = $studentName . $admission . ' (Student)';
+    foreach ([$student['id'] ?? null, $student['studentId'] ?? null, $student['userId'] ?? null, $student['uid'] ?? null] as $alias) {
+        if ($alias !== null && (string) $alias !== '') {
+            $reporterStudentMap[(string) $alias] = $label;
+        }
+    }
+}
+try {
+    foreach ($userService->forIds($reporterIds) as $user) {
+        $userId = trim((string) ($user['id'] ?? ''));
+        if ($userId === '') {
+            continue;
+        }
+        $name = trim(($user['name'] ?? '') ?: (($user['fullName'] ?? '') ?: (($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? ''))));
+        if ($name === '') {
+            $name = $user['displayName'] ?? $user['username'] ?? $user['email'] ?? '';
+        }
+        if ($name !== '') {
+            $roleLabel = !empty($user['role']) ? ' (' . ucfirst(str_replace(['_', '-'], ' ', (string) $user['role'])) . ')' : '';
+            $userMap[$userId] = $name . $roleLabel;
+        }
+    }
+} catch (\Throwable $e) {
+    error_log('Incident reporter batch lookup failed: ' . get_class($e));
+}
 
-$getReporterName = function (array $incident) use (&$userMap, $userService, $firebase): string {
+$getReporterName = function (array $incident) use (&$userMap, $reporterStudentMap, $userService, $firebase): string {
     if (!empty($incident['reportedByName']) && !str_starts_with((string)$incident['reportedByName'], 'Staff/User')) {
         return (string) $incident['reportedByName'];
     }
@@ -72,6 +113,10 @@ $getReporterName = function (array $incident) use (&$userMap, $userService, $fir
                 $userMap[$raw] = $name . $roleLabel;
                 return $userMap[$raw];
             }
+        }
+        if (isset($reporterStudentMap[$raw])) {
+            $userMap[$raw] = $reporterStudentMap[$raw];
+            return $userMap[$raw];
         }
         $s = $firebase->getDocument('students', $raw);
         if ($s) {
