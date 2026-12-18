@@ -18,7 +18,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\ExeatService;
 use App\Services\HouseService;
 use App\Services\StudentService;
-use App\Services\BmsSmsService;
+use App\Services\SmsOutboxService;
 
 $role = current_role() ?? '';
 $user = current_user() ?? [];
@@ -121,21 +121,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'reason' => sanitize($_POST['reason'] ?? ''),
         'requestedBy' => $userId,
         'createdByRole' => $role,
+        'submissionToken' => sanitize($_POST['submissionToken'] ?? ''),
     ]);
 
     if (!$result['success']) {
         flash('error', $result['message']);
+    } elseif (!empty($result['duplicate'])) {
+        flash('info', $result['message']);
     } elseif ($exeatType !== 'vacation') {
         flash('success', $result['message']);
     }
     $deferExternalSms = $result['success']
+        && empty($result['duplicate'])
         && strtolower((string) $exeatType) === 'external'
         && in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
     if ($deferExternalSms) {
         flash('info', 'External exeat submitted for Senior Houseparent approval. The parent/guardian will be notified when it is marked departed.');
     }
+    if ($result['success'] && !empty($result['duplicate'])) {
+        redirect(url('views/exeat/index.php'));
+    }
 
-    if ($result['success'] && !$deferExternalSms) {
+    if ($result['success'] && empty($result['duplicate']) && !$deferExternalSms) {
         // Send SMS notification to parent/guardian
         $guardianPhone = sanitize($_POST['guardianPhone'] ?? $requestStudent['guardianPhone'] ?? '');
         $appConfig = app_config();
@@ -148,7 +155,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         if ($guardianPhone !== '' && $smsEnabled === '1') {
             try {
-                $smsService = new BmsSmsService();
                 $studentName = trim(($requestStudent['firstName'] ?? '') . ' ' . ($requestStudent['lastName'] ?? ''));
                 $exeatType = sanitize($_POST['exeatType'] ?? 'external');
                 $startDate = sanitize($_POST['startDate'] ?? $_POST['date'] ?? '');
@@ -179,37 +185,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 
                 $phoneSuffix = substr(preg_replace('/\D+/', '', $guardianPhone), -4);
-                $logMsg = "[" . date('H:i:s') . "] [CREATE] Sending SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
+                $logMsg = "[" . date('H:i:s') . "] [CREATE] Queueing SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
                 
-                $smsResult = $smsService->send($guardianPhone, $smsMessage);
-                
-                if ($smsResult['success']) {
-                    $campaignId = (string) ($smsResult['campaign_id'] ?? '');
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS ACCEPTED BY PROVIDER; campaign ID: " . ($campaignId !== '' ? $campaignId : 'not returned') . "; delivery not confirmed\n";
+                $queueResult = (new SmsOutboxService())->enqueue(
+                    'exeat:' . (string) $result['id'] . ':created',
+                    $guardianPhone,
+                    $smsMessage,
+                    (string) $result['id'],
+                    'created'
+                );
+                if ($queueResult['success']) {
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS notification queued for exeat " . (string) $result['id'] . "\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                    $confirmationMessage = $exeatType === 'vacation'
-                        ? ($canCreateForStudent
-                            ? 'Vacation created successfully. The SMS provider accepted the notification request, but delivery to the parent/guardian is not confirmed.'
-                            : 'Vacation request submitted successfully. The SMS provider accepted the notification request, but delivery to the parent/guardian is not confirmed.')
-                        : 'Exeat created successfully. The SMS provider accepted the notification request, but delivery to the parent/guardian is not confirmed.';
-                    if ($campaignId !== '') {
-                        $confirmationMessage .= ' SMS campaign ID: ' . $campaignId . '; check its delivery report with BMS Africa.';
-                    }
-                    flash('info', $confirmationMessage);
+                    flash('info', ($exeatType === 'vacation'
+                        ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
+                        : 'Exeat created successfully') . ' Parent SMS notification is queued; delivery is not confirmed yet.');
                 } else {
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS RESULT UNKNOWN/FAILED: " . ($smsResult['message'] ?? 'Unknown error') . "\n";
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS notification was not queued: " . $queueResult['message'] . "\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);
                     flash('warning', ($exeatType === 'vacation'
                         ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                        : 'Exeat created successfully') . ', but SMS delivery could not be confirmed: ' . ($smsResult['message'] ?? 'Unknown error') . ' Do not submit again just to retry the SMS; that may create a duplicate vacation record.');
+                        : 'Exeat created successfully') . ', but the parent SMS could not be queued: ' . $queueResult['message'] . ' Do not submit again; the exeat record already exists.');
                 }
             } catch (Throwable $e) {
                 $logMsg = "[" . date('H:i:s') . "] [CREATE] ✗ ERROR: " . $e->getMessage() . "\n";
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
                 flash('warning', ($exeatType === 'vacation'
                     ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                    : 'Exeat created successfully') . ', but SMS delivery could not be confirmed: ' . $e->getMessage() . ' Do not submit again just to retry the SMS; that may create a duplicate vacation record.');
+                    : 'Exeat created successfully') . ', but the SMS notification could not be queued: ' . $e->getMessage() . ' Do not submit again; the exeat record already exists.');
             }
         } elseif ($guardianPhone === '' && $smsEnabled === '1') {
             $logMsg = "[" . date('H:i:s') . "] [CREATE] ⚠ No guardian phone for student " . ($requestStudent['id'] ?? 'UNKNOWN') . "\n";
@@ -357,6 +361,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
             <div class="card-body p-4">
                 <form method="POST" action="<?= url('views/exeat/create/create.php') ?>" class="exeat-create-form-body">
                     <?= csrf_field() ?>
+                    <input type="hidden" name="submissionToken" value="<?= e(bin2hex(random_bytes(32))) ?>">
                     <input type="hidden" name="exeatType" id="selectedExeatType" value="<?= e($selectedType) ?>">
 
                     <?php if ($canCreateForStudent): ?>

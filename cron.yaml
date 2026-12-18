@@ -1,0 +1,4 @@
+cron:
+- description: Process one queued SMS notification
+  url: /cron/process-sms-outbox.php
+  schedule: every 1 minutes

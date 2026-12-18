@@ -18,7 +18,7 @@ require APP_ROOT . '/app/middleware/RoleMiddleware/RoleMiddleware.php';
 use App\Services\ExeatService;
 use App\Services\HouseService;
 use App\Services\StudentService;
-use App\Services\BmsSmsService;
+use App\Services\SmsOutboxService;
 
 $role = current_role() ?? '';
 $user = current_user() ?? [];
@@ -116,15 +116,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'reason' => sanitize($_POST['reason'] ?? ''),
             'requestedBy' => $userId,
             'createdByRole' => $role,
+            'submissionToken' => sanitize($_POST['submissionToken'] ?? ''),
         ]);
 
         if (!$result['success']) {
             flash('error', $result['message']);
+        } elseif (!empty($result['duplicate'])) {
+            flash('info', $result['message']);
         } elseif ($exeatType !== 'vacation') {
             flash('success', $result['message']);
         }
         
         $deferExternalSms = $result['success']
+            && empty($result['duplicate'])
             && strtolower((string) $exeatType) === 'external'
             && in_array($role, [ROLE_HOUSE_MASTER, ROLE_HOUSE_MISTRESS], true);
         if ($deferExternalSms) {
@@ -132,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // External exeats created by house staff are notified when departure is recorded.
-        if ($result['success'] && !$deferExternalSms) {
+        if ($result['success'] && empty($result['duplicate']) && !$deferExternalSms) {
             try {
                 $guardianPhone = sanitize($_POST['guardianPhone'] ?? $requestStudent['guardianPhone'] ?? '');
                 $appConfig = app_config();
@@ -144,7 +148,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
                 
                 if ($guardianPhone !== '' && $smsEnabled === '1') {
-                    $smsService = new BmsSmsService();
                     $studentName = trim(($requestStudent['firstName'] ?? '') . ' ' . ($requestStudent['lastName'] ?? ''));
                     $startDate = sanitize($_POST['startDate'] ?? $_POST['date'] ?? '');
                     $endDate = sanitize($_POST['endDate'] ?? $startDate);
@@ -174,32 +177,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     
                     $phoneSuffix = substr(preg_replace('/\D+/', '', $guardianPhone), -4);
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] Sending SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] Queueing SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);
                     
-                    $smsResult = $smsService->send($guardianPhone, $smsMessage);
-                    if ($smsResult['success']) {
-                        $campaignId = (string) ($smsResult['campaign_id'] ?? '');
-                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS ACCEPTED BY PROVIDER; campaign ID: " . ($campaignId !== '' ? $campaignId : 'not returned') . "; delivery not confirmed\n";
+                    $queueResult = (new SmsOutboxService())->enqueue(
+                        'exeat:' . (string) $result['id'] . ':created',
+                        $guardianPhone,
+                        $smsMessage,
+                        (string) $result['id'],
+                        'created'
+                    );
+                    if ($queueResult['success']) {
+                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS notification queued for exeat " . (string) $result['id'] . "\n";
                         @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                        if ($exeatType === 'vacation') {
-                            $confirmationMessage = $canCreateForStudent
-                                ? 'Vacation created successfully. The SMS provider accepted the notification request, but delivery to the parent/guardian is not confirmed.'
-                                : 'Vacation request submitted successfully. The SMS provider accepted the notification request, but delivery to the parent/guardian is not confirmed.';
-                            if ($campaignId !== '') {
-                                $confirmationMessage .= ' SMS campaign ID: ' . $campaignId . '; check its delivery report with BMS Africa.';
-                            }
-                            flash('info', $confirmationMessage);
-                        }
+                        flash('info', ($exeatType === 'vacation'
+                            ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
+                            : 'Exeat created successfully')
+                            . ' Parent SMS notification is queued; delivery is not confirmed yet.');
                     } else {
-                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS RESULT UNKNOWN/FAILED: " . ($smsResult['message'] ?? 'Unknown error') . "\n";
+                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS notification was not queued: " . $queueResult['message'] . "\n";
                         @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                        if ($exeatType === 'vacation') {
-                            flash('warning', ($canCreateForStudent
-                                ? 'Vacation created successfully'
-                                : 'Vacation request submitted successfully')
-                                . ', but SMS delivery could not be confirmed: ' . ($smsResult['message'] ?? 'Unknown error') . ' Do not submit again just to retry the SMS; that may create a duplicate vacation record.');
-                        }
+                        flash('warning', ($exeatType === 'vacation'
+                            ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
+                            : 'Exeat created successfully')
+                            . ', but the parent SMS could not be queued: ' . $queueResult['message'] . ' Do not submit again; the exeat record already exists.');
                     }
                 } elseif ($exeatType === 'vacation' && $smsEnabled === '1') {
                     flash('info', 'Vacation created successfully, but no parent/guardian phone number is on file, so no SMS was sent.');
@@ -210,12 +211,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $logFile = APP_ROOT . '/storage/logs/sms-exeat-' . date('Y-m-d') . '.log';
                 $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] ✗ ERROR: " . $e->getMessage() . "\n";
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                if ($exeatType === 'vacation') {
-                    flash('warning', ($canCreateForStudent
+                flash('warning', ($exeatType === 'vacation'
+                    ? ($canCreateForStudent
                         ? 'Vacation created successfully'
                         : 'Vacation request submitted successfully')
-                        . ', but SMS delivery could not be confirmed: ' . $e->getMessage() . ' Do not submit again just to retry the SMS; that may create a duplicate vacation record.');
-                }
+                    : 'Exeat created successfully')
+                    . ', but the SMS notification could not be queued: ' . $e->getMessage() . ' Do not submit again; the record already exists.');
             }
         }
         
@@ -333,12 +334,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $message = mb_substr($message, 0, max(1, (int) (app_config()['sms_max_length'] ?? 160)));
 
                     try {
-                        $smsResult = (new BmsSmsService())->send($guardianPhone, $message);
-                        if ($smsResult['success']) {
-                            flash('info', 'Parent notification accepted by the SMS provider; delivery is not confirmed.');
+                        $queueResult = (new SmsOutboxService())->enqueue(
+                            'exeat:' . $recordId . ':departed',
+                            $guardianPhone,
+                            $message,
+                            $recordId,
+                            'departed'
+                        );
+                        if ($queueResult['success']) {
+                            flash('info', 'Parent SMS notification queued; delivery is not confirmed yet.');
                         } else {
-                            flash('warning', 'The external exeat was marked departed, but the parent SMS could not be confirmed: ' . ($smsResult['message'] ?? 'Unknown SMS error'));
-                            error_log('Exeat departure SMS was not confirmed for record ' . $recordId . ': ' . ($smsResult['message'] ?? 'Unknown SMS error'));
+                            flash('warning', 'The external exeat was marked departed, but the parent SMS could not be queued: ' . $queueResult['message']);
+                            error_log('Exeat departure SMS was not queued for record ' . $recordId . ': ' . $queueResult['message']);
                         }
                     } catch (Throwable $e) {
                         flash('warning', 'The external exeat was marked departed, but the parent SMS could not be sent: ' . $e->getMessage());
@@ -415,12 +422,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $smsMaxLength = max(1, (int) (app_config()['sms_max_length'] ?? 160));
                         $message = mb_substr($message, 0, $smsMaxLength);
                         try {
-                            $smsResult = (new BmsSmsService())->send($guardianPhone, $message);
-                            if ($smsResult['success']) {
-                                flash('info', 'Parent notification accepted by the SMS provider; delivery is not confirmed.');
+                            $queueResult = (new SmsOutboxService())->enqueue(
+                                'exeat:' . $recordId . ':returned',
+                                $guardianPhone,
+                                $message,
+                                $recordId,
+                                'returned'
+                            );
+                            if ($queueResult['success']) {
+                                flash('info', 'Parent SMS notification queued; delivery is not confirmed yet.');
                             } else {
-                                flash('warning', 'The exeat was marked returned, but the parent SMS could not be confirmed: ' . ($smsResult['message'] ?? 'Unknown SMS error'));
-                                error_log('Exeat return SMS was not confirmed for record ' . $recordId . ': ' . ($smsResult['message'] ?? 'Unknown SMS error'));
+                                flash('warning', 'The exeat was marked returned, but the parent SMS could not be queued: ' . $queueResult['message']);
+                                error_log('Exeat return SMS was not queued for record ' . $recordId . ': ' . $queueResult['message']);
                             }
                         } catch (Throwable $e) {
                             flash('warning', 'The exeat was marked returned, but the parent SMS could not be sent: ' . $e->getMessage());
@@ -800,6 +813,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
                     <form method="POST" action="<?= url('views/exeat/index.php') ?>" class="modal-content" id="createExeatModalForm">
                         <?= csrf_field() ?>
+                        <input type="hidden" name="submissionToken" value="<?= e(bin2hex(random_bytes(32))) ?>">
                         <input type="hidden" name="action" id="createExeatAction" value="create_internal">
                         <input type="hidden" name="exeatType" id="createExeatType" value="internal">
                         <div class="modal-header">

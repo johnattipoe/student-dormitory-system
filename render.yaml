@@ -1,0 +1,21 @@
+services:
+  - type: cron
+    name: student-dormitory-sms-outbox
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: php scripts/process_sms_outbox.php
+    schedule: "*/1 * * * *"
+    envVars:
+      - key: FIREBASE_ENABLED
+        value: "true"
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CREDENTIALS_BASE64
+        sync: false
+      - key: BMS_ENABLED
+        value: "true"
+      - key: BMS_API_KEY
+        sync: false
+      - key: BMS_SENDER_ID
+        sync: false

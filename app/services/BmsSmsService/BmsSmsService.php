@@ -6,17 +6,30 @@ class BmsSmsService
 {
     private string $apiKey;
     private string $senderId;
+    private bool $enabled;
 
     public function __construct()
     {
         $config = require APP_ROOT . '/app/config/sms/sms.php';
 
+        $this->enabled = !empty($config['enabled']);
         $this->apiKey = trim((string) ($config['api_key'] ?? ''));
         $this->senderId = trim((string) ($config['sender_id'] ?? 'BMS Africa'));
+
+        if (!$this->enabled) {
+            throw new \RuntimeException('BMS Africa SMS is disabled. Set BMS_ENABLED=true to enable it.');
+        }
 
         if ($this->apiKey === '') {
             throw new \RuntimeException('BMS Africa API key is not configured.');
         }
+    }
+
+    public static function isAvailable(): bool
+    {
+        $config = require APP_ROOT . '/app/config/sms/sms.php';
+
+        return !empty($config['enabled']) && trim((string) ($config['api_key'] ?? '')) !== '';
     }
 
     public function send(string $recipient, string $message): array
@@ -57,35 +70,38 @@ class BmsSmsService
                         'Content-Type: application/json',
                         'Accept: application/json',
                     ],
-                    CURLOPT_TIMEOUT => 20,
-                    CURLOPT_CONNECTTIMEOUT => 5,
+                    CURLOPT_TIMEOUT => 12,
+                    CURLOPT_CONNECTTIMEOUT => 8,
                 ]);
 
                 $response = curl_exec($curl);
                 $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
                 $connectTime = (float) curl_getinfo($curl, CURLINFO_CONNECT_TIME);
+                $uploadedBytes = (float) curl_getinfo($curl, CURLINFO_SIZE_UPLOAD);
                 $curlErrorCode = curl_errno($curl);
                 $error = curl_error($curl);
                 curl_close($curl);
 
                 if ($response === false || $error !== '') {
-                    $connectionWasNotEstablished = $connectTime === 0.0
+                    $requestWasNotSent = $uploadedBytes === 0.0
                         && in_array($curlErrorCode, [
                             CURLE_COULDNT_RESOLVE_HOST,
                             CURLE_COULDNT_CONNECT,
                             CURLE_OPERATION_TIMEDOUT,
                         ], true);
 
-                    if ($attempt === 1 && $connectionWasNotEstablished) {
+                    if ($attempt === 1 && $requestWasNotSent) {
                         usleep(250000);
                         continue;
                     }
 
-                    $failureMessage = $connectionWasNotEstablished
+                    $failureMessage = $requestWasNotSent
                         ? ($attempt > 1
-                            ? 'Could not connect to BMS Africa after one safe retry: '
-                            : 'Could not connect to BMS Africa: ')
-                        : 'BMS Africa did not confirm the SMS request: ';
+                            ? 'SMS was not sent to BMS Africa after one safe retry: '
+                            : 'SMS was not sent to BMS Africa: ')
+                        : ($curlErrorCode === CURLE_OPERATION_TIMEDOUT
+                            ? 'BMS Africa timed out after the SMS request may have been submitted; its status is unknown: '
+                            : 'BMS Africa did not confirm the SMS request: ');
 
                     return [
                         'success' => false,
@@ -93,12 +109,15 @@ class BmsSmsService
                         'curl_error_code' => $curlErrorCode,
                         'http_code' => $httpCode,
                         'connect_time' => $connectTime,
+                        'uploaded_bytes' => $uploadedBytes,
                     ];
                 }
 
                 $decoded = json_decode($response, true);
-                $status = strtolower((string) ($decoded['status'] ?? ''));
-                $messageText = (string) ($decoded['message'] ?? '');
+                $status = is_array($decoded) ? strtolower(trim((string) ($decoded['status'] ?? ''))) : '';
+                $messageText = is_array($decoded) && is_string($decoded['message'] ?? null)
+                    ? trim($decoded['message'])
+                    : '';
 
                 if ($httpCode >= 200 && $httpCode < 300 && $status === 'success') {
                     $campaignId = (string) ($decoded['summary']['_id'] ?? $decoded['_id'] ?? '');
@@ -110,9 +129,26 @@ class BmsSmsService
                     ];
                 }
 
+                if ($messageText === '') {
+                    if (!is_array($decoded)) {
+                        $messageText = json_last_error() === JSON_ERROR_NONE
+                            ? 'BMS Africa returned an unexpected response format (HTTP ' . $httpCode . ').'
+                            : 'BMS Africa returned an unreadable response (HTTP ' . $httpCode . ', JSON error: ' . json_last_error_msg() . ').';
+                    } else {
+                        $responseDetails = ['HTTP ' . $httpCode];
+                        if (!empty($decoded['status']) && is_scalar($decoded['status'])) {
+                            $responseDetails[] = 'status ' . (string) $decoded['status'];
+                        }
+                        if (!empty($decoded['code']) && is_scalar($decoded['code'])) {
+                            $responseDetails[] = 'code ' . (string) $decoded['code'];
+                        }
+                        $messageText = 'BMS Africa returned no error message (' . implode(', ', $responseDetails) . ').';
+                    }
+                }
+
                 return [
                     'success' => false,
-                    'message' => 'SMS delivery failed: ' . ($messageText !== '' ? $messageText : 'Unknown BMS Africa error.'),
+                    'message' => 'SMS delivery failed: ' . $messageText,
                     'provider_response' => $decoded,
                     'http_code' => $httpCode,
                 ];
@@ -132,7 +168,7 @@ class BmsSmsService
 
     public function isConfigured(): bool
     {
-        return $this->apiKey !== '';
+        return $this->enabled && $this->apiKey !== '';
     }
 
     private function normalizePhone(string $phone): string

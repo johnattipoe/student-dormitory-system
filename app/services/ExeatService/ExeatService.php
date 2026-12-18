@@ -45,6 +45,11 @@ class ExeatService
     public function create(array $data): array
     {
         $studentId = trim((string) ($data['studentId'] ?? ''));
+        $submissionToken = trim((string) ($data['submissionToken'] ?? ''));
+        if ($submissionToken !== '' && !preg_match('/\A[a-f0-9]{64}\z/i', $submissionToken)) {
+            return ['success' => false, 'message' => 'Invalid exeat submission token.'];
+        }
+
         $exeatType = strtolower(trim((string) ($data['exeatType'] ?? $data['type'] ?? 'external')));
         if (!in_array($exeatType, ['internal', 'external', 'vacation'], true)) {
             $exeatType = 'external';
@@ -120,7 +125,19 @@ class ExeatService
                 $recordData['departedAt'] = $createdAt;
                 $recordData['departedBy'] = $requestedBy;
             }
-            $id = $this->firebase->addDocument($this->collection, $recordData);
+            if ($submissionToken !== '') {
+                $id = hash('sha256', $submissionToken);
+                if (!$this->firebase->createDocumentIfAbsent($this->collection, $id, $recordData)) {
+                    return [
+                        'success' => true,
+                        'message' => 'This exeat was already submitted. No duplicate record or SMS was created.',
+                        'id' => $id,
+                        'duplicate' => true,
+                    ];
+                }
+            } else {
+                $id = $this->firebase->addDocument($this->collection, $recordData);
+            }
 
             $message = $requiresSeniorApproval
                 ? 'External exeat submitted for Senior Houseparent approval.'
