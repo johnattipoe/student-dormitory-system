@@ -1,12 +1,22 @@
 <?php
 
-if (strtolower((string) ($_SERVER['HTTP_X_APPENGINE_CRON'] ?? '')) !== 'true') {
+define('SKIP_REMOTE_SETTINGS', true);
+require dirname(__DIR__) . '/bootstrap.php';
+
+$isAppEngineCron = strtolower((string) ($_SERVER['HTTP_X_APPENGINE_CRON'] ?? '')) === 'true';
+$smsConfig = require APP_ROOT . '/app/config/sms/sms.php';
+$configuredToken = trim((string) ($smsConfig['cron_token'] ?? ''));
+$bearerHeader = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+$providedToken = (string) ($_SERVER['HTTP_X_CRON_TOKEN'] ?? '');
+if ($providedToken === '' && stripos($bearerHeader, 'Bearer ') === 0) {
+    $providedToken = trim(substr($bearerHeader, 7));
+}
+$hasValidToken = $configuredToken !== '' && $providedToken !== '' && hash_equals($configuredToken, $providedToken);
+
+if (!$isAppEngineCron && !$hasValidToken) {
     http_response_code(403);
     exit('Forbidden');
 }
-
-define('SKIP_REMOTE_SETTINGS', true);
-require dirname(__DIR__) . '/bootstrap.php';
 
 set_time_limit(55);
 header('Content-Type: application/json; charset=utf-8');

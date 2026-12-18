@@ -38,9 +38,15 @@ $getSmsEnv = static function (string $key, mixed $default = null): mixed {
 
 $enabledRaw = $getSmsEnv('BMS_ENABLED', false);
 $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN) || in_array(strtolower((string) $enabledRaw), ['1', 'true', 'yes', 'on'], true);
+$outboxMode = strtolower(trim((string) $getSmsEnv('SMS_OUTBOX_MODE', 'inline')));
+if (!in_array($outboxMode, ['inline', 'worker'], true)) {
+    $outboxMode = 'inline';
+}
 
 return [
     'enabled' => $enabled,
     'api_key' => (string) $getSmsEnv('BMS_API_KEY', ''),
     'sender_id' => (string) $getSmsEnv('BMS_SENDER_ID', 'BMS Africa'),
+    'outbox_mode' => $outboxMode,
+    'cron_token' => trim((string) $getSmsEnv('SMS_CRON_TOKEN', '')),
 ];

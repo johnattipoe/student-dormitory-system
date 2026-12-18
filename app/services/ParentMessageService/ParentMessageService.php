@@ -205,15 +205,20 @@ class ParentMessageService
             ]);
         }
 
+        $deliverySuccess = $channel === 'sms'
+            ? $data['smsStatus'] === 'sent'
+            : $data['emailStatus'] === 'sent';
+
         return [
             'success' => true,
+            'deliverySuccess' => $deliverySuccess,
             'message' => $channel === 'sms'
                 ? ($data['smsStatus'] === 'sent'
-                    ? 'SMS message recorded and sent to ' . $guardianPhone . '.'
-                    : 'SMS message recorded. Note: ' . ($data['deliveryNote'] ?? 'SMS not sent.'))
+                    ? 'SMS message recorded and accepted by the SMS provider for ' . $guardianPhone . '; handset delivery is not confirmed yet.'
+                    : 'SMS message recorded, but SMS delivery failed: ' . ($data['deliveryNote'] ?? 'SMS not sent.'))
                 : ($data['emailStatus'] === 'sent'
                 ? 'Message recorded and successfully emailed to ' . $guardianEmail . '.'
-                : 'Message recorded. Note: ' . ($data['deliveryNote'] ?? 'Email not sent.')),
+                : 'Message recorded, but email delivery failed: ' . ($data['deliveryNote'] ?? 'Email not sent.')),
             'id' => $id,
         ];
     }

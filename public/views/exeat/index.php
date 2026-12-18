@@ -44,9 +44,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($isSeniorHouseparent && in_array($action, [
         'request', 'create_internal', 'create_external', 'create_vacation',
-        'edit', 'delete', 'reject', 'return',
+        'edit', 'delete', 'reject', 'return', 'process_sms_outbox',
     ], true)) {
         flash('error', 'Senior Houseparents can only view and approve external exeats.');
+        redirect(url('views/exeat/index.php'));
+    }
+
+    if ($canCreateForStudent && $action === 'process_sms_outbox') {
+        try {
+            $batchResult = (new SmsOutboxService())->processPendingBatch(5);
+            if ((int) ($batchResult['processed'] ?? 0) === 0) {
+                flash('info', 'No queued SMS notifications are pending.');
+            } elseif (!empty($batchResult['success'])) {
+                flash('success', sprintf(
+                    'Processed %d queued SMS notification(s); accepted by BMS Africa (handset delivery is not confirmed).',
+                    (int) $batchResult['accepted']
+                ));
+            } else {
+                flash('warning', sprintf(
+                    'Processed %d queued SMS notification(s): %d accepted, %d failed. %s',
+                    (int) $batchResult['processed'],
+                    (int) $batchResult['accepted'],
+                    (int) $batchResult['failed'],
+                    (string) ($batchResult['message'] ?? '')
+                ));
+            }
+        } catch (Throwable $e) {
+            flash('error', 'Unable to process queued SMS notifications: ' . $e->getMessage());
+        }
         redirect(url('views/exeat/index.php'));
     }
 
@@ -176,36 +201,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $smsMessage = "Your ward {$studentName} has been approved for external exeat from {$startDate} to {$endDate}{$destStr}{$reasonStr} by the {$roleSender}.";
                     }
                     
+                    $smsMaxLength = max(1, (int) ($appConfig['sms_max_length'] ?? 160));
+                    if (mb_strlen($smsMessage) > $smsMaxLength) {
+                        $smsMessage = mb_substr($smsMessage, 0, $smsMaxLength);
+                    }
+
                     $phoneSuffix = substr(preg_replace('/\D+/', '', $guardianPhone), -4);
                     $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] Queueing SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);
                     
-                    $queueResult = (new SmsOutboxService())->enqueue(
+                    $smsOutcome = (new SmsOutboxService())->enqueueAndDispatch(
                         'exeat:' . (string) $result['id'] . ':created',
                         $guardianPhone,
                         $smsMessage,
                         (string) $result['id'],
                         'created'
                     );
-                    if ($queueResult['success']) {
-                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS notification queued for exeat " . (string) $result['id'] . "\n";
-                        @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                        flash('info', ($exeatType === 'vacation'
-                            ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                            : 'Exeat created successfully')
-                            . ' Parent SMS notification is queued; delivery is not confirmed yet.');
-                    } else {
-                        $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS notification was not queued: " . $queueResult['message'] . "\n";
-                        @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                        flash('warning', ($exeatType === 'vacation'
-                            ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                            : 'Exeat created successfully')
-                            . ', but the parent SMS could not be queued: ' . $queueResult['message'] . ' Do not submit again; the exeat record already exists.');
-                    }
-                } elseif ($exeatType === 'vacation' && $smsEnabled === '1') {
-                    flash('info', 'Vacation created successfully, but no parent/guardian phone number is on file, so no SMS was sent.');
-                } elseif ($exeatType === 'vacation') {
-                    flash('info', 'Vacation created successfully, but SMS notifications are disabled in app settings, so no message was sent to the parent/guardian.');
+                    $baseFlash = $exeatType === 'vacation'
+                        ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
+                        : 'Exeat created successfully';
+                    $flashPayload = SmsOutboxService::formatOutcomeFlash($smsOutcome, $baseFlash, 'exeat record');
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] SMS status={$smsOutcome['status']} for exeat " . (string) $result['id'] . ": {$smsOutcome['message']}\n";
+                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
+                    flash($flashPayload['type'], $flashPayload['message']);
+                } elseif ($guardianPhone === '' && $smsEnabled === '1') {
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] ⚠ No guardian phone for student " . ($requestStudent['id'] ?? 'UNKNOWN') . "\n";
+                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
+                    flash('warning', $exeatType === 'vacation'
+                        ? 'Vacation created successfully, but no parent/guardian phone number is on file, so no SMS was sent.'
+                        : 'No parent/guardian phone number is on file for this student, so no SMS notification was queued.');
+                } elseif ($guardianPhone !== '' && $smsEnabled !== '1') {
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] ⚠ SMS notifications disabled in app settings\n";
+                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
+                    flash('warning', $exeatType === 'vacation'
+                        ? 'Vacation created successfully, but SMS notifications are disabled in Admin Settings -> Advanced, so no message was sent to the parent/guardian.'
+                        : 'Parent SMS notifications are disabled in Admin Settings -> Advanced, so no message was sent to the parent/guardian.');
+                } else {
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE-INDEX] ⚠ SMS notifications disabled and no guardian phone on file\n";
+                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
+                    flash('warning', $exeatType === 'vacation'
+                        ? 'Vacation created successfully, but no SMS was sent because notifications are disabled and no parent/guardian phone number is available.'
+                        : 'No SMS was sent because SMS notifications are disabled in Admin Settings and no parent/guardian phone number is on file.');
                 }
             } catch (Throwable $e) {
                 $logFile = APP_ROOT . '/storage/logs/sms-exeat-' . date('Y-m-d') . '.log';
@@ -334,18 +370,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $message = mb_substr($message, 0, max(1, (int) (app_config()['sms_max_length'] ?? 160)));
 
                     try {
-                        $queueResult = (new SmsOutboxService())->enqueue(
+                        $smsOutcome = (new SmsOutboxService())->enqueueAndDispatch(
                             'exeat:' . $recordId . ':departed',
                             $guardianPhone,
                             $message,
                             $recordId,
                             'departed'
                         );
-                        if ($queueResult['success']) {
-                            flash('info', 'Parent SMS notification queued; delivery is not confirmed yet.');
-                        } else {
-                            flash('warning', 'The external exeat was marked departed, but the parent SMS could not be queued: ' . $queueResult['message']);
-                            error_log('Exeat departure SMS was not queued for record ' . $recordId . ': ' . $queueResult['message']);
+                        $flashPayload = SmsOutboxService::formatOutcomeFlash($smsOutcome, 'The external exeat was marked departed', 'departure record');
+                        flash($flashPayload['type'], $flashPayload['message']);
+                        if (empty($smsOutcome['success'])) {
+                            error_log('Exeat departure SMS status=' . $smsOutcome['status'] . ' for record ' . $recordId . ': ' . $smsOutcome['message']);
                         }
                     } catch (Throwable $e) {
                         flash('warning', 'The external exeat was marked departed, but the parent SMS could not be sent: ' . $e->getMessage());
@@ -422,18 +457,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $smsMaxLength = max(1, (int) (app_config()['sms_max_length'] ?? 160));
                         $message = mb_substr($message, 0, $smsMaxLength);
                         try {
-                            $queueResult = (new SmsOutboxService())->enqueue(
+                            $smsOutcome = (new SmsOutboxService())->enqueueAndDispatch(
                                 'exeat:' . $recordId . ':returned',
                                 $guardianPhone,
                                 $message,
                                 $recordId,
                                 'returned'
                             );
-                            if ($queueResult['success']) {
-                                flash('info', 'Parent SMS notification queued; delivery is not confirmed yet.');
-                            } else {
-                                flash('warning', 'The exeat was marked returned, but the parent SMS could not be queued: ' . $queueResult['message']);
-                                error_log('Exeat return SMS was not queued for record ' . $recordId . ': ' . $queueResult['message']);
+                            $flashPayload = SmsOutboxService::formatOutcomeFlash($smsOutcome, 'The exeat was marked returned', 'return record');
+                            flash($flashPayload['type'], $flashPayload['message']);
+                            if (empty($smsOutcome['success'])) {
+                                error_log('Exeat return SMS status=' . $smsOutcome['status'] . ' for record ' . $recordId . ': ' . $smsOutcome['message']);
                             }
                         } catch (Throwable $e) {
                             flash('warning', 'The exeat was marked returned, but the parent SMS could not be sent: ' . $e->getMessage());
@@ -495,12 +529,21 @@ try {
 }
 
 $exeatModalStudents = [];
+$pendingSmsCount = 0;
 if ($canCreateForStudent) {
     foreach ($studentMap as $id => $student) {
         $exeatModalStudents[$id] = [
             'name' => (string) ($student['name'] ?? ''),
             'phone' => (string) ($student['phone'] ?? ''),
         ];
+    }
+
+    try {
+        if (\App\Services\BmsSmsService::isAvailable()) {
+            $pendingSmsCount = count((new SmsOutboxService())->pendingJobs(10));
+        }
+    } catch (Throwable $e) {
+        $pendingSmsCount = 0;
     }
 }
 
@@ -722,6 +765,15 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 </p>
             </div>
             <div class="d-flex gap-2 flex-wrap">
+                <?php if ($canCreateForStudent && $pendingSmsCount > 0): ?>
+                    <form method="POST" action="<?= url('views/exeat/index.php') ?>" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="process_sms_outbox">
+                        <button type="submit" class="btn btn-warning btn-sm">
+                            <i class="bi bi-send-check me-1"></i>Send Queued SMS (<?= e((string) $pendingSmsCount) ?>)
+                        </button>
+                    </form>
+                <?php endif; ?>
                 <?php if ($role === ROLE_ADMIN): ?>
                     <a class="btn btn-outline-success btn-sm" href="<?= url('views/exeat/index.php?export=csv&status=' . urlencode($statusFilter) . '&type=' . urlencode($typeFilter) . '&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate) . '&search=' . urlencode($searchTerm)) ?>">
                         <i class="bi bi-filetype-csv me-1"></i>Export CSV
@@ -1237,6 +1289,29 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                                             <?= nl2br(e($record['reason'] ?? '—')) ?>
                                         </div>
                                     </div>
+
+                                    <?php
+                                        $smsNotificationStatus = strtolower(trim((string) ($record['smsNotificationStatus'] ?? '')));
+                                        $smsNotificationNote = trim((string) ($record['smsNotificationNote'] ?? ''));
+                                        $smsCampaignId = trim((string) ($record['smsCampaignId'] ?? ''));
+                                    ?>
+                                    <?php if ($smsNotificationStatus !== '' || $smsNotificationNote !== ''): ?>
+                                        <div class="col-12">
+                                            <label class="text-muted small fw-semibold">Parent SMS Notification</label>
+                                            <div class="p-2 bg-light rounded border small">
+                                                <?php if ($smsNotificationStatus !== ''): ?>
+                                                    <span class="badge bg-<?= $smsNotificationStatus === 'accepted' ? 'success' : ($smsNotificationStatus === 'failed' ? 'danger' : 'warning text-dark') ?> me-2">
+                                                        <?= e(ucfirst($smsNotificationStatus)) ?>
+                                                    </span>
+                                                <?php endif; ?>
+                                                <?php if ($smsNotificationNote !== ''): ?>
+                                                    <span><?= e($smsNotificationNote) ?></span>
+                                                <?php elseif ($smsNotificationStatus === 'accepted'): ?>
+                                                    <span>Accepted by SMS provider<?= $smsCampaignId !== '' ? ' (Campaign: ' . e($smsCampaignId) . ')' : '' ?>; handset delivery is not confirmed.</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        </div>
+                                    <?php endif; ?>
 
                                     <div class="col-12">
                                         <div class="row g-2 small text-muted pt-2 border-top">

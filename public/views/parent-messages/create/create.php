@@ -219,6 +219,10 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                         <dd class="col-sm-8"><span class="badge bg-<?= $messageChannel === 'sms' ? 'success' : 'primary' ?>"><?= e(strtoupper((string) $messageChannel)) ?></span></dd>
                         <dt class="col-sm-4">Delivery Status</dt>
                         <dd class="col-sm-8"><span class="badge bg-<?= $messageStatus === 'sent' ? 'success' : ($messageStatus === 'failed' ? 'danger' : 'secondary') ?>"><?= e(ucfirst(str_replace('_', ' ', (string) $messageStatus))) ?></span></dd>
+                        <?php if (!empty($message['deliveryNote'])): ?>
+                            <dt class="col-sm-4">Delivery Note</dt>
+                            <dd class="col-sm-8"><?= e((string) $message['deliveryNote']) ?></dd>
+                        <?php endif; ?>
                         <dt class="col-sm-4">Subject</dt>
                         <dd class="col-sm-8"><?= e($message['subject'] ?? '-') ?></dd>
                         <dt class="col-sm-4">Message</dt>

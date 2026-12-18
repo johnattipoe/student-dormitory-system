@@ -44,6 +44,15 @@ class SmsOutboxService
             'campaignId' => '',
         ]);
 
+        $phoneSuffix = substr(preg_replace('/\D+/', '', $recipient), -4);
+        $this->logEvent(sprintf(
+            '[OUTBOX-ENQUEUE] exeat=%s event=%s phone_ending=%s status=%s',
+            $exeatId,
+            $event,
+            $phoneSuffix !== '' ? $phoneSuffix : 'NONE',
+            $created ? 'queued' : 'duplicate_skipped'
+        ));
+
         return [
             'success' => true,
             'id' => $outboxId,
@@ -52,6 +61,138 @@ class SmsOutboxService
                 ? 'SMS notification queued for delivery.'
                 : 'SMS notification is already queued or processed.',
         ];
+    }
+
+    public static function shouldDispatchInline(): bool
+    {
+        $config = require APP_ROOT . '/app/config/sms/sms.php';
+
+        return ($config['outbox_mode'] ?? 'inline') !== 'worker';
+    }
+
+    public function enqueueAndDispatch(string $idempotencyKey, string $recipient, string $message, string $exeatId, string $event): array
+    {
+        $queueResult = $this->enqueue($idempotencyKey, $recipient, $message, $exeatId, $event);
+        if (empty($queueResult['success'])) {
+            return $queueResult + ['queued' => false, 'dispatched' => false, 'status' => 'not_queued'];
+        }
+
+        if (!self::shouldDispatchInline()) {
+            return $queueResult + ['queued' => true, 'dispatched' => false, 'status' => 'pending'];
+        }
+
+        if (!empty($queueResult['already_queued'])) {
+            return $queueResult + ['queued' => true, 'dispatched' => false, 'status' => 'already_queued'];
+        }
+
+        $dispatchResult = $this->processJobById((string) ($queueResult['id'] ?? ''));
+
+        return [
+            'success' => !empty($dispatchResult['success']),
+            'queued' => true,
+            'dispatched' => !empty($dispatchResult['processed']),
+            'already_queued' => false,
+            'status' => (string) ($dispatchResult['status'] ?? 'pending'),
+            'id' => (string) ($queueResult['id'] ?? ''),
+            'message' => (string) ($dispatchResult['message'] ?? $queueResult['message']),
+        ];
+    }
+
+    /**
+     * Format a consistent user-facing flash payload for enqueueAndDispatch() results.
+     *
+     * @return array{type:string,message:string}
+     */
+    public static function formatOutcomeFlash(array $dispatchResult, string $baseSuccessMessage, string $recordNoun = 'record'): array
+    {
+        $base = rtrim(trim($baseSuccessMessage), '.');
+        if (!empty($dispatchResult['success'])) {
+            if (!empty($dispatchResult['dispatched'])) {
+                return [
+                    'type' => 'info',
+                    'message' => $base . '. Parent SMS request was accepted by BMS Africa; handset delivery is not confirmed.',
+                ];
+            }
+
+            return [
+                'type' => 'info',
+                'message' => $base . '. Parent SMS notification is queued; delivery is not confirmed yet.',
+            ];
+        }
+
+        $detail = trim((string) ($dispatchResult['message'] ?? 'Unknown SMS error.'));
+        $verb = !empty($dispatchResult['queued']) ? 'confirmed' : 'queued';
+
+        return [
+            'type' => 'warning',
+            'message' => $base . ', but the parent SMS could not be ' . $verb . ': ' . $detail . ' Do not submit again; the ' . $recordNoun . ' already exists.',
+        ];
+    }
+
+    public function pendingJobs(int $limit = 10): array
+    {
+        return $this->firebase->getCollection(
+            self::COLLECTION,
+            [['status', '=', 'pending']],
+            max(1, min(50, $limit)),
+            0,
+            true
+        );
+    }
+
+    public function processPendingBatch(int $maxItems = 5): array
+    {
+        $maxItems = max(1, min(20, $maxItems));
+        $processed = 0;
+        $accepted = 0;
+        $failed = 0;
+        $lastMessage = '';
+
+        for ($i = 0; $i < $maxItems; $i++) {
+            $result = $this->processNext();
+            if (empty($result['processed'])) {
+                break;
+            }
+            $processed++;
+            if (!empty($result['success'])) {
+                $accepted++;
+            } else {
+                $failed++;
+                $lastMessage = (string) ($result['message'] ?? '');
+            }
+        }
+
+        return [
+            'success' => $failed === 0,
+            'processed' => $processed,
+            'accepted' => $accepted,
+            'failed' => $failed,
+            'message' => $lastMessage,
+        ];
+    }
+
+    public function processJobById(string $jobId): array
+    {
+        $jobId = trim($jobId);
+        if ($jobId === '') {
+            return ['success' => false, 'processed' => false, 'status' => 'invalid', 'message' => 'Missing SMS outbox ID.'];
+        }
+
+        $job = $this->firebase->getDocument(self::COLLECTION, $jobId);
+        if (!$job) {
+            return ['success' => false, 'processed' => false, 'status' => 'missing', 'message' => 'Queued SMS notification was not found.'];
+        }
+
+        if (($job['status'] ?? '') !== 'pending') {
+            return [
+                'success' => ($job['status'] ?? '') === 'accepted',
+                'processed' => false,
+                'status' => (string) ($job['status'] ?? ''),
+                'message' => (string) ($job['lastError'] ?? 'SMS notification was already processed.'),
+            ];
+        }
+
+        return $this->executeJob($job);
     }
 
     public function processNext(): array
@@ -67,7 +208,11 @@ class SmsOutboxService
             return ['success' => true, 'processed' => false, 'message' => 'No SMS notifications are pending.'];
         }
 
-        $job = $pending[0];
+        return $this->executeJob($pending[0]);
+    }
+
+    private function executeJob(array $job): array
+    {
         $jobId = (string) ($job['id'] ?? '');
         if ($jobId === '') {
             throw new \RuntimeException('Pending SMS notification has no document ID.');
@@ -112,6 +257,20 @@ class SmsOutboxService
         }
 
         $exeatId = (string) ($job['exeatId'] ?? '');
+        $phoneSuffix = substr(preg_replace('/\D+/', '', (string) ($job['recipient'] ?? '')), -4);
+        $this->logEvent(sprintf(
+            '[OUTBOX-PROCESS] job=%s exeat=%s event=%s phone_ending=%s status=%s http=%d provider_code=%s campaign=%s error=%s',
+            $jobId,
+            $exeatId !== '' ? $exeatId : 'NONE',
+            (string) ($job['event'] ?? ''),
+            $phoneSuffix !== '' ? $phoneSuffix : 'NONE',
+            $status,
+            (int) ($result['http_code'] ?? 0),
+            $providerCode !== '' ? $providerCode : 'NONE',
+            $campaignId !== '' ? $campaignId : 'NONE',
+            $lastError !== '' ? $lastError : 'NONE'
+        ));
+
         if ($exeatId !== '') {
             try {
                 $this->firebase->updateDocument('exeats', $exeatId, [
@@ -131,5 +290,20 @@ class SmsOutboxService
             'status' => $status,
             'message' => $lastError !== '' ? $lastError : 'SMS request accepted by BMS Africa.',
         ];
+    }
+
+    private function logEvent(string $message): void
+    {
+        if (!defined('APP_ROOT')) {
+            return;
+        }
+
+        $logDir = APP_ROOT . '/storage/logs';
+        if (!is_dir($logDir)) {
+            return;
+        }
+
+        $logFile = $logDir . '/sms-exeat-' . date('Y-m-d') . '.log';
+        @file_put_contents($logFile, '[' . date('H:i:s') . '] ' . $message . "\n", FILE_APPEND);
     }
 }

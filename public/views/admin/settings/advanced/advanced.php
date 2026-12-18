@@ -67,11 +67,25 @@ $checkboxFields = [
     'weekend_attendance', 'email_notifications', 'sms_notifications', 'maintenance_mode',
 ];
 
-$normalizeSettings = static function (array $input) use ($baseDefaults, $checkboxFields): array {
+$isTruthySetting = static function (mixed $value): bool {
+    if (is_bool($value)) {
+        return $value;
+    }
+    if (is_int($value) || is_float($value)) {
+        return (int) $value === 1;
+    }
+    return in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes', 'on'], true);
+};
+
+foreach ($checkboxFields as $checkboxField) {
+    $settings[$checkboxField] = $isTruthySetting($settings[$checkboxField] ?? '0') ? '1' : '0';
+}
+
+$normalizeSettings = static function (array $input) use ($baseDefaults, $checkboxFields, $isTruthySetting): array {
     $settings = [];
     foreach ($baseDefaults as $key => $default) {
         if (in_array($key, $checkboxFields, true)) {
-            $settings[$key] = !empty($input[$key]) ? '1' : '0';
+            $settings[$key] = $isTruthySetting($input[$key] ?? '0') ? '1' : '0';
         } else {
             $settings[$key] = trim((string) ($input[$key] ?? $default));
         }
@@ -132,12 +146,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errors && $action === 'reset') {
         $settings = $baseDefaults;
-    } elseif (!$errors && $action === 'import' && isset($_FILES['settings_file']) && $_FILES['settings_file']['error'] === UPLOAD_ERR_OK) {
-        $imported = json_decode((string) file_get_contents($_FILES['settings_file']['tmp_name']), true);
-        if (!is_array($imported)) {
-            $errors['import'] = 'The uploaded file is not valid JSON settings.';
+    } elseif (!$errors && $action === 'import') {
+        if (!isset($_FILES['settings_file']) || $_FILES['settings_file']['error'] !== UPLOAD_ERR_OK) {
+            $errors['import'] = 'Please choose a valid JSON settings file to import.';
         } else {
-            $settings = $normalizeSettings($imported);
+            $imported = json_decode((string) file_get_contents($_FILES['settings_file']['tmp_name']), true);
+            if (!is_array($imported)) {
+                $errors['import'] = 'The uploaded file is not valid JSON settings.';
+            } else {
+                $settings = $normalizeSettings($imported);
+            }
         }
     } elseif (!$errors && $action === 'save') {
         $settings = $normalizeSettings($_POST);
@@ -151,15 +169,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $user = current_user();
             $actor = $user['uid'] ?? $user['id'] ?? 'admin';
+            $existingValues = !empty($settingsDocument['values']) && is_array($settingsDocument['values'])
+                ? $settingsDocument['values']
+                : [];
+            $mergedValues = array_merge($existingValues, $settings);
             $history = $settingsDocument['history'] ?? [];
             if (!is_array($history)) $history = [];
             array_unshift($history, ['updatedBy' => $actor, 'action' => $action, 'updatedAt' => date(DATE_ATOM)]);
             $history = array_slice($history, 0, 10);
             FirebaseService::getInstance()->addDocument(COL_SETTINGS, [
-                'values' => $settings,
+                'values' => $mergedValues,
                 'history' => $history,
                 'updatedBy' => $actor,
             ], 'global');
+            unset($_SESSION['_sds_remote_app_settings'], $GLOBALS['__SDS_APP_CONFIG_CACHE']);
             flash('success', $action === 'reset' ? 'Settings reset to defaults.' : 'Advanced settings saved successfully.');
             redirect(url('views/admin/settings/advanced/advanced.php'));
         } catch (Throwable $e) {
@@ -187,17 +210,18 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                 <p class="text-muted mb-0">Fine-tune security, attendance, visitor access, notifications, and system appearance.</p>
             </div>
             <div class="d-flex gap-2">
-                <form method="POST"><input type="hidden" name="action" value="export"><input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>"><button class="btn btn-outline-secondary btn-sm" type="submit"><i class="bi bi-download me-1"></i>Export</button></form>
-                <button class="btn btn-primary btn-sm" type="submit" form="advanced-settings-form"><i class="bi bi-check2 me-1"></i>Save settings</button>
+                <form method="POST" action="<?= url('views/admin/settings/advanced/advanced.php') ?>"><input type="hidden" name="action" value="export"><input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>"><button class="btn btn-outline-secondary btn-sm" type="submit"><i class="bi bi-download me-1"></i>Export</button></form>
+                <button class="btn btn-primary btn-sm" type="submit" form="advanced-settings-form" name="action" value="save"><i class="bi bi-check2 me-1"></i>Save settings</button>
             </div>
         </div>
 
         <?php foreach ($errors as $error): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endforeach; ?>
         <div class="admin-settings-source alert small d-flex justify-content-between align-items-center"><span><i class="bi bi-info-circle me-1"></i>Settings source: <strong><?= $settingsConnected ? 'Firebase settings/global' : 'Application defaults' ?></strong>.</span><span class="badge bg-<?= $settingsConnected ? 'success' : 'secondary' ?>"><?= $settingsConnected ? 'Connected' : 'Defaults' ?></span></div>
 
-        <form id="advanced-settings-form" method="POST" enctype="multipart/form-data">
-            <input type="hidden" name="action" value="save">
+        <form id="advanced-settings-form" method="POST" action="<?= url('views/admin/settings/advanced/advanced.php') ?>" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+            <input type="hidden" name="action" value="save">
+            <button type="submit" name="action" value="save" class="d-none" aria-hidden="true" tabindex="-1"></button>
             <div class="row g-4">
                 <div class="col-lg-6">
                     <div class="card stat-card p-3 h-100"><h6>Security & Registration</h6><div class="row g-3 mt-1">
@@ -234,7 +258,7 @@ require APP_ROOT . '/app/views/components/sidebar/sidebar.php';
                     <div class="col-md-6"><label class="form-label">Date format</label><input name="date_format" class="form-control" value="<?= e($settings['date_format']) ?>"></div>
                     <div class="col-md-6"><label class="form-label">Time format</label><input name="time_format" class="form-control" value="<?= e($settings['time_format']) ?>"></div>
                 </div></div></div>
-                <div class="col-lg-6"><div class="card stat-card p-3 h-100"><h6>Backup & Audit</h6><div class="mb-3"><label class="form-label">Import settings JSON</label><input type="file" name="settings_file" accept="application/json,.json" class="form-control"><small class="text-muted">Imported values are validated before saving.</small></div><div class="d-flex gap-2"><button class="btn btn-outline-primary btn-sm" type="submit" formaction="<?= url('views/admin/settings/advanced/advanced.php') ?>" name="action" value="import"><i class="bi bi-upload me-1"></i>Import and save</button><button class="btn btn-outline-danger btn-sm" type="submit" name="action" value="reset" formnovalidate onclick="return confirm('Reset all advanced settings to defaults?')"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset defaults</button></div><hr><h6 class="small">Recent changes</h6><?php $history = $settingsDocument['history'] ?? []; ?><?php if (!$history): ?><p class="text-muted small mb-0">No changes recorded yet.</p><?php else: ?><ul class="list-unstyled small mb-0"><?php foreach (array_slice($history, 0, 5) as $entry): ?><li class="mb-2"><strong><?= e($entry['action'] ?? 'save') ?></strong> by <?= e($entry['updatedBy'] ?? 'admin') ?><br><span class="text-muted"><?= e($entry['updatedAt'] ?? '') ?></span></li><?php endforeach; ?></ul><?php endif; ?></div></div>
+                <div class="col-lg-6"><div class="card stat-card p-3 h-100"><h6>Backup & Audit</h6><div class="mb-3"><label class="form-label">Import settings JSON</label><input type="file" name="settings_file" accept="application/json,.json" class="form-control"><small class="text-muted">Imported values are validated before saving.</small></div><div class="d-flex gap-2 flex-wrap"><button class="btn btn-primary btn-sm" type="submit" name="action" value="save"><i class="bi bi-check2 me-1"></i>Save settings</button><button class="btn btn-outline-primary btn-sm" type="submit" formaction="<?= url('views/admin/settings/advanced/advanced.php') ?>" name="action" value="import"><i class="bi bi-upload me-1"></i>Import and save</button><button class="btn btn-outline-danger btn-sm" type="submit" name="action" value="reset" formnovalidate onclick="return confirm('Reset all advanced settings to defaults?')"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset defaults</button></div><hr><h6 class="small">Recent changes</h6><?php $history = $settingsDocument['history'] ?? []; ?><?php if (!$history): ?><p class="text-muted small mb-0">No changes recorded yet.</p><?php else: ?><ul class="list-unstyled small mb-0"><?php foreach (array_slice($history, 0, 5) as $entry): ?><li class="mb-2"><strong><?= e($entry['action'] ?? 'save') ?></strong> by <?= e($entry['updatedBy'] ?? 'admin') ?><br><span class="text-muted"><?= e($entry['updatedAt'] ?? '') ?></span></li><?php endforeach; ?></ul><?php endif; ?></div></div>
             </div>
         </form>
     </div>

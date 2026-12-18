@@ -49,10 +49,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     try {
-        FirebaseService::getInstance()->addDocument(COL_SETTINGS, [
-            'values' => $settings,
+        $firebase = FirebaseService::getInstance();
+        $existingDocument = $firebase->getDocument(COL_SETTINGS, 'global') ?? [];
+        $existingValues = !empty($existingDocument['values']) && is_array($existingDocument['values'])
+            ? $existingDocument['values']
+            : [];
+        $mergedValues = array_merge($existingValues, $settings);
+        $payload = [
+            'values' => $mergedValues,
             'updatedBy' => current_user()['uid'] ?? current_user()['id'] ?? 'admin',
-        ], 'global');
+        ];
+        if (!empty($existingDocument['history']) && is_array($existingDocument['history'])) {
+            $payload['history'] = $existingDocument['history'];
+        }
+        $firebase->addDocument(COL_SETTINGS, $payload, 'global');
+        unset($_SESSION['_sds_remote_app_settings'], $GLOBALS['__SDS_APP_CONFIG_CACHE']);
         flash('success', 'Settings saved successfully.');
     } catch (Throwable $e) {
         flash('error', 'Unable to save settings: ' . $e->getMessage());

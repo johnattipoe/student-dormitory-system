@@ -75,9 +75,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $smsResult = $smsService->send($phoneToUse, $smsMessage);
                 
                 if ($smsResult['success']) {
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE] ✓ SMS SENT to {$phoneToUse}\n";
+                    $logMsg = "[" . date('H:i:s') . "] [CREATE] ✓ SMS ACCEPTED for {$phoneToUse}\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                    flash('info', 'Medical record created successfully. Parent/guardian has been notified via SMS.');
+                    flash('info', 'Medical record created successfully. Parent/guardian SMS request was accepted by the SMS provider; handset delivery is not confirmed.');
                 } else {
                     $logMsg = "[" . date('H:i:s') . "] [CREATE] ✗ SMS FAILED: " . ($smsResult['message'] ?? 'Unknown error') . " | Response: " . json_encode($smsResult['provider_response'] ?? []) . "\n";
                     @file_put_contents($logFile, $logMsg, FILE_APPEND);

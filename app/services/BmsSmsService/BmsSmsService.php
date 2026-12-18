@@ -70,6 +70,7 @@ class BmsSmsService
                         'Content-Type: application/json',
                         'Accept: application/json',
                     ],
+                    CURLOPT_USERAGENT => 'StudentDormitorySystem/1.0',
                     CURLOPT_TIMEOUT => 12,
                     CURLOPT_CONNECTTIMEOUT => 8,
                 ]);
@@ -130,20 +131,7 @@ class BmsSmsService
                 }
 
                 if ($messageText === '') {
-                    if (!is_array($decoded)) {
-                        $messageText = json_last_error() === JSON_ERROR_NONE
-                            ? 'BMS Africa returned an unexpected response format (HTTP ' . $httpCode . ').'
-                            : 'BMS Africa returned an unreadable response (HTTP ' . $httpCode . ', JSON error: ' . json_last_error_msg() . ').';
-                    } else {
-                        $responseDetails = ['HTTP ' . $httpCode];
-                        if (!empty($decoded['status']) && is_scalar($decoded['status'])) {
-                            $responseDetails[] = 'status ' . (string) $decoded['status'];
-                        }
-                        if (!empty($decoded['code']) && is_scalar($decoded['code'])) {
-                            $responseDetails[] = 'code ' . (string) $decoded['code'];
-                        }
-                        $messageText = 'BMS Africa returned no error message (' . implode(', ', $responseDetails) . ').';
-                    }
+                    $messageText = $this->extractFailureDetail($decoded, $response, (int) $httpCode);
                 }
 
                 return [
@@ -169,6 +157,68 @@ class BmsSmsService
     public function isConfigured(): bool
     {
         return $this->enabled && $this->apiKey !== '';
+    }
+
+    private function extractFailureDetail(mixed $decoded, mixed $rawResponse, int $httpCode): string
+    {
+        if (is_array($decoded)) {
+            foreach (['error', 'detail', 'msg'] as $key) {
+                if (!empty($decoded[$key]) && is_scalar($decoded[$key])) {
+                    return trim((string) $decoded[$key]) . ' (HTTP ' . $httpCode . ').';
+                }
+            }
+
+            if (!empty($decoded['errors'])) {
+                $errorsJson = json_encode($decoded['errors'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+                if (is_string($errorsJson) && $errorsJson !== '') {
+                    return mb_substr($errorsJson, 0, 180) . ' (HTTP ' . $httpCode . ').';
+                }
+            }
+
+            $responseDetails = ['HTTP ' . $httpCode];
+            if (!empty($decoded['status']) && is_scalar($decoded['status'])) {
+                $responseDetails[] = 'status ' . (string) $decoded['status'];
+            }
+            if (!empty($decoded['code']) && is_scalar($decoded['code'])) {
+                $responseDetails[] = 'code ' . (string) $decoded['code'];
+            }
+
+            $rawSnippet = $this->sanitizeResponseSnippet($rawResponse);
+            if ($rawSnippet !== '' && count($responseDetails) === 1) {
+                $responseDetails[] = 'body: ' . $rawSnippet;
+            }
+
+            return 'BMS Africa returned no error message (' . implode(', ', $responseDetails) . ').';
+        }
+
+        $rawSnippet = $this->sanitizeResponseSnippet($rawResponse);
+        if (json_last_error() === JSON_ERROR_NONE) {
+            return $rawSnippet !== ''
+                ? 'BMS Africa returned an unexpected response (HTTP ' . $httpCode . '): ' . $rawSnippet
+                : 'BMS Africa returned an unexpected response format (HTTP ' . $httpCode . ').';
+        }
+
+        return $rawSnippet !== ''
+            ? 'BMS Africa returned an unreadable response (HTTP ' . $httpCode . '): ' . $rawSnippet
+            : 'BMS Africa returned an unreadable response (HTTP ' . $httpCode . ', JSON error: ' . json_last_error_msg() . ').';
+    }
+
+    private function sanitizeResponseSnippet(mixed $rawResponse): string
+    {
+        if (!is_string($rawResponse) || trim($rawResponse) === '') {
+            return '';
+        }
+
+        $plain = trim((string) preg_replace('/\s+/', ' ', strip_tags($rawResponse)));
+        if ($plain === '') {
+            return '';
+        }
+
+        if ($this->apiKey !== '') {
+            $plain = str_replace($this->apiKey, '[REDACTED]', $plain);
+        }
+
+        return mb_substr($plain, 0, 180);
     }
 
     private function normalizePhone(string $phone): string

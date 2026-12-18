@@ -74,6 +74,7 @@ class EmergencyBroadcastService
             $notificationStatus = $sent > 0 ? 'sent' : 'no_recipients';
 
             $parentStatus = 'not_selected';
+            $parentNote = '';
             if (in_array('parents', $recipients, true)) {
                 $guardianPhone = trim((string) ($student['guardianPhone'] ?? $student['parentPhone'] ?? ''));
                 if ($guardianPhone === '') {
@@ -83,14 +84,17 @@ class EmergencyBroadcastService
                         $smsService = new BmsSmsService();
                         $smsResult = $smsService->send($guardianPhone, $message);
                         $parentStatus = $smsResult['success'] ? 'sent' : 'failed';
+                        $parentNote = (string) ($smsResult['message'] ?? '');
                     } catch (\Throwable $e) {
                         $parentStatus = 'failed';
+                        $parentNote = $e->getMessage();
                     }
                 }
                 $this->firebase->updateDocument($this->collection, $id, [
                     'notificationCount' => $sent,
                     'notificationStatus' => $notificationStatus,
                     'parentSmsStatus' => $parentStatus,
+                    'parentSmsNote' => $parentNote,
                 ]);
             } else {
                 $this->firebase->updateDocument($this->collection, $id, [
@@ -99,7 +103,12 @@ class EmergencyBroadcastService
                 ]);
             }
 
-            $parentMessage = $parentStatus === 'sent' ? ' Parent SMS sent.' : ($parentStatus === 'no_phone' ? ' No guardian phone was found.' : '');
+            $parentMessage = match ($parentStatus) {
+                'sent' => ' Parent SMS accepted by provider; handset delivery is not confirmed.',
+                'no_phone' => ' No guardian phone was found.',
+                'failed' => ' Parent SMS failed' . ($parentNote !== '' ? ': ' . $parentNote : '.'),
+                default => '',
+            };
             return ['success' => true, 'message' => 'Emergency broadcast queued for ' . $sent . ' recipient(s).' . $parentMessage, 'id' => $id];
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => 'Unable to queue emergency broadcast.'];

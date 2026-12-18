@@ -184,30 +184,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $smsMessage = "Your ward {$studentName} has been approved for external exeat from {$startDate} to {$endDate}{$destStr}{$reasonStr} by the {$roleSender}.";
                 }
                 
+                $smsMaxLength = max(1, (int) ($appConfig['sms_max_length'] ?? 160));
+                if (mb_strlen($smsMessage) > $smsMaxLength) {
+                    $smsMessage = mb_substr($smsMessage, 0, $smsMaxLength);
+                }
+
                 $phoneSuffix = substr(preg_replace('/\D+/', '', $guardianPhone), -4);
                 $logMsg = "[" . date('H:i:s') . "] [CREATE] Queueing SMS to phone ending {$phoneSuffix}, length: " . mb_strlen($smsMessage) . "\n";
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
                 
-                $queueResult = (new SmsOutboxService())->enqueue(
+                $smsOutcome = (new SmsOutboxService())->enqueueAndDispatch(
                     'exeat:' . (string) $result['id'] . ':created',
                     $guardianPhone,
                     $smsMessage,
                     (string) $result['id'],
                     'created'
                 );
-                if ($queueResult['success']) {
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS notification queued for exeat " . (string) $result['id'] . "\n";
-                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                    flash('info', ($exeatType === 'vacation'
-                        ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                        : 'Exeat created successfully') . ' Parent SMS notification is queued; delivery is not confirmed yet.');
-                } else {
-                    $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS notification was not queued: " . $queueResult['message'] . "\n";
-                    @file_put_contents($logFile, $logMsg, FILE_APPEND);
-                    flash('warning', ($exeatType === 'vacation'
-                        ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
-                        : 'Exeat created successfully') . ', but the parent SMS could not be queued: ' . $queueResult['message'] . ' Do not submit again; the exeat record already exists.');
-                }
+                $baseFlash = $exeatType === 'vacation'
+                    ? ($canCreateForStudent ? 'Vacation created successfully' : 'Vacation request submitted successfully')
+                    : 'Exeat created successfully';
+                $flashPayload = SmsOutboxService::formatOutcomeFlash($smsOutcome, $baseFlash, 'exeat record');
+                $logMsg = "[" . date('H:i:s') . "] [CREATE] SMS status={$smsOutcome['status']} for exeat " . (string) $result['id'] . ": {$smsOutcome['message']}\n";
+                @file_put_contents($logFile, $logMsg, FILE_APPEND);
+                flash($flashPayload['type'], $flashPayload['message']);
             } catch (Throwable $e) {
                 $logMsg = "[" . date('H:i:s') . "] [CREATE] ✗ ERROR: " . $e->getMessage() . "\n";
                 @file_put_contents($logFile, $logMsg, FILE_APPEND);
@@ -218,17 +217,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($guardianPhone === '' && $smsEnabled === '1') {
             $logMsg = "[" . date('H:i:s') . "] [CREATE] ⚠ No guardian phone for student " . ($requestStudent['id'] ?? 'UNKNOWN') . "\n";
             @file_put_contents($logFile, $logMsg, FILE_APPEND);
-            flash('info', $exeatType === 'vacation'
+            flash('warning', $exeatType === 'vacation'
                 ? 'Vacation created successfully, but no parent/guardian phone number is on file, so no SMS was sent.'
-                : 'Exeat created successfully. No guardian phone number was found to send SMS notification.');
+                : 'No parent/guardian phone number is on file for this student, so no SMS notification was queued.');
         } elseif ($guardianPhone !== '' && $smsEnabled !== '1') {
             $logMsg = "[" . date('H:i:s') . "] [CREATE] ⚠ SMS notifications disabled in app settings\n";
             @file_put_contents($logFile, $logMsg, FILE_APPEND);
-            if ($exeatType === 'vacation') {
-                flash('info', 'Vacation created successfully, but SMS notifications are disabled in app settings, so no message was sent to the parent/guardian.');
-            }
-        } elseif ($exeatType === 'vacation') {
-            flash('info', 'Vacation created successfully, but no SMS was sent because notifications are disabled and no parent/guardian phone number is available.');
+            flash('warning', $exeatType === 'vacation'
+                ? 'Vacation created successfully, but SMS notifications are disabled in Admin Settings -> Advanced, so no message was sent to the parent/guardian.'
+                : 'Parent SMS notifications are disabled in Admin Settings -> Advanced, so no message was sent to the parent/guardian.');
+        } else {
+            $logMsg = "[" . date('H:i:s') . "] [CREATE] ⚠ SMS notifications disabled and no guardian phone on file\n";
+            @file_put_contents($logFile, $logMsg, FILE_APPEND);
+            flash('warning', $exeatType === 'vacation'
+                ? 'Vacation created successfully, but no SMS was sent because notifications are disabled and no parent/guardian phone number is available.'
+                : 'No SMS was sent because SMS notifications are disabled in Admin Settings and no parent/guardian phone number is on file.');
         }
         
         redirect(url('views/exeat/index.php'));

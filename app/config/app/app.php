@@ -66,6 +66,14 @@ $defaultSettings = [
 ];
 
 // Firestore is optional during CLI tasks, first-run setup, and local development.
+if (!defined('SKIP_REMOTE_SETTINGS') && defined('APP_ROOT')) {
+    if (!class_exists(\App\Services\CacheService::class, false) && file_exists(APP_ROOT . '/app/services/CacheService/CacheService.php')) {
+        require_once APP_ROOT . '/app/services/CacheService/CacheService.php';
+    }
+    if (!class_exists(\App\Services\FirebaseService::class, false) && file_exists(APP_ROOT . '/app/services/FirebaseService/FirebaseService.php')) {
+        require_once APP_ROOT . '/app/services/FirebaseService/FirebaseService.php';
+    }
+}
 if (!defined('SKIP_REMOTE_SETTINGS') && defined('APP_ROOT') && class_exists(\App\Services\FirebaseService::class)) {
     $settingsCacheKey = '_sds_remote_app_settings';
     $cachedSettings = $_SESSION[$settingsCacheKey] ?? null;
@@ -94,6 +102,15 @@ if (!defined('SKIP_REMOTE_SETTINGS') && defined('APP_ROOT') && class_exists(\App
     }
 
     $defaultSettings = array_merge($defaultSettings, $remoteSettings);
+    if (isset($defaultSettings['sms_notifications'])) {
+        $smsRaw = $defaultSettings['sms_notifications'];
+        $smsOn = is_bool($smsRaw)
+            ? $smsRaw
+            : (is_int($smsRaw) || is_float($smsRaw)
+                ? (int) $smsRaw === 1
+                : in_array(strtolower(trim((string) $smsRaw)), ['1', 'true', 'yes', 'on'], true));
+        $defaultSettings['sms_notifications'] = $smsOn ? '1' : '0';
+    }
 }
 
 $resolvedTimezone = $defaultSettings['timezone'] ?? ($_ENV['APP_TIMEZONE'] ?? 'Africa/Lagos');

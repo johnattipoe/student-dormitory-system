@@ -39,7 +39,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $result = $selectedStudent
         ? $messageService->send($selectedStudent, sanitize($_POST['subject'] ?? ''), sanitize($_POST['message'] ?? ''), $currentUser, $channel)
         : ['success' => false, 'message' => 'Select a valid student.'];
-    flash($result['success'] ? 'success' : 'error', $result['message']);
+    $flashType = !$result['success']
+        ? 'error'
+        : (!empty($result['deliverySuccess']) ? 'success' : 'warning');
+    flash($flashType, $result['message']);
     if ($result['success']) {
         redirect(url('views/parent-messages/create/create.php'));
     } else {

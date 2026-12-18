@@ -1,6 +1,8 @@
 # SMS Exeat Notifications
 
-Exeat notifications are written to a Firestore outbox after the exeat is saved. The web request does not wait for BMS Africa, so an SMS timeout cannot interrupt the create form or prompt users to resubmit a vacation.
+Exeat notifications are written to a Firestore outbox (`sms_outbox`) after the exeat is saved, so duplicate protection and provider tracking always apply.
+
+By default (`SMS_OUTBOX_MODE=inline`), the web request immediately sends the newly created outbox item without requiring a paid cron job or separate background worker. If you later run a scheduled worker on Render or App Engine, set `SMS_OUTBOX_MODE=worker` to defer sending to the worker.
 
 ## Configuration
 
@@ -10,13 +12,21 @@ Set these environment variables:
 BMS_ENABLED=true
 BMS_API_KEY=<your BMS Africa API key>
 BMS_SENDER_ID=BMS Africa
+SMS_OUTBOX_MODE=inline
 ```
 
 Keep the API key in local environment configuration only. SMS notifications must also be enabled in Admin Dashboard → Settings → Advanced.
 
-## Background worker
+## Outbox modes
 
-The worker processes one pending SMS per run. Use the scheduler for your hosting platform:
+### Default (`SMS_OUTBOX_MODE=inline`, no paid cron required)
+
+- Creating, departing, or returning an exeat records the job in `sms_outbox` and sends that SMS immediately.
+- Any older `pending` outbox items appear as a **Send Queued SMS** button on the Exeat page for staff to flush manually, or via `php scripts/process_sms_outbox.php`.
+
+### Optional background worker (`SMS_OUTBOX_MODE=worker`)
+
+The worker processes one pending SMS per run. Use a scheduler only if you want deferred sending:
 
 ### Render
 
@@ -26,7 +36,7 @@ credentials (base64), BMS API key, and sender ID to match the web service. The w
 service also needs `BMS_ENABLED=true` and the same BMS API key so it can enqueue
 notifications. Render Cron Jobs incur a separate service charge.
 
-### App Engine
+### App Engine or free external HTTP cron
 
 Deploy the cron schedule after deploying the application:
 
@@ -34,8 +44,7 @@ Deploy the cron schedule after deploying the application:
 gcloud app deploy cron.yaml
 ```
 
-The HTTP endpoint accepts requests only when App Engine supplies the
-`X-Appengine-Cron: true` header.
+The HTTP endpoint (`/cron/process-sms-outbox.php`) accepts requests when App Engine supplies `X-Appengine-Cron: true` or when a request provides `X-Cron-Token` / `Authorization: Bearer <SMS_CRON_TOKEN>` matching `SMS_CRON_TOKEN`.
 
 ### Local
 

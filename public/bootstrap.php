@@ -18,41 +18,8 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/../app/config/constants/constants.php';
-$requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
-$routedPath = (string) ($_GET['route'] ?? '');
-if (str_contains($requestPath, '/forgot-password') || str_contains($requestPath, '/reset-password')
-    || str_contains($routedPath, '/forgot-password') || str_contains($routedPath, '/reset-password')) {
-    define('SKIP_REMOTE_SETTINGS', true);
-}
-$appConfig = require __DIR__ . '/../app/config/app/app.php';
-if (!empty($appConfig['timezone'])) {
-    date_default_timezone_set((string) $appConfig['timezone']);
-}
-require_once __DIR__ . '/../app/helpers/functions/functions.php';
 
-// Advertise the favicon before any page component can emit markup.
-header('Link: </favicon.ico?v=mawuli-school-3>; rel="icon"; type="image/x-icon"', false);
-
-// Keep the login and admin portal available while the rest of the system is offline.
-$isLoginRequest = str_ends_with($requestPath, '/login.php') || str_ends_with($requestPath, '/logout.php');
-$isEntryRequest = $requestPath === '/' || str_ends_with($requestPath, '/index.php');
-$isIncidentRequest = str_contains($requestPath, '/incidents/');
-$isVisitorRequest = str_contains($requestPath, '/views/visitors/')
-    || str_contains($requestPath, '/views/student/visitors/');
-$isAdminUser = strtolower((string) ($_SESSION[AUTH_ROLE_SESSION] ?? '')) === ROLE_ADMIN;
-if (!empty($appConfig['advanced']['maintenance_mode']) && !$isLoginRequest && !$isEntryRequest && !$isIncidentRequest && !$isVisitorRequest && !$isAdminUser) {
-    http_response_code(503);
-    header('Retry-After: 3600');
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance</title></head><body><h1>System maintenance</h1><p>Please try again later.</p></body></html>';
-    exit;
-}
-
-// Define public root for use in views and nested includes
-if (!defined('PUBLIC_ROOT')) {
-    define('PUBLIC_ROOT', __DIR__);
-}
-
-// Fallback autoloader for Services and Models (handles stale Composer autoload)
+// Register Services/Models/Controllers autoloader before loading app.php so remote Firestore settings can load.
 spl_autoload_register(function ($class) {
     // Only handle App namespace
     if (!str_starts_with($class, 'App\\')) {
@@ -111,4 +78,38 @@ spl_autoload_register(function ($class) {
     
     return false;
 }, true, true);
+
+$requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
+$routedPath = (string) ($_GET['route'] ?? '');
+if (str_contains($requestPath, '/forgot-password') || str_contains($requestPath, '/reset-password')
+    || str_contains($routedPath, '/forgot-password') || str_contains($routedPath, '/reset-password')) {
+    define('SKIP_REMOTE_SETTINGS', true);
+}
+$appConfig = require __DIR__ . '/../app/config/app/app.php';
+if (!empty($appConfig['timezone'])) {
+    date_default_timezone_set((string) $appConfig['timezone']);
+}
+require_once __DIR__ . '/../app/helpers/functions/functions.php';
+
+// Advertise the favicon before any page component can emit markup.
+header('Link: </favicon.ico?v=mawuli-school-3>; rel="icon"; type="image/x-icon"', false);
+
+// Keep the login and admin portal available while the rest of the system is offline.
+$isLoginRequest = str_ends_with($requestPath, '/login.php') || str_ends_with($requestPath, '/logout.php');
+$isEntryRequest = $requestPath === '/' || str_ends_with($requestPath, '/index.php');
+$isIncidentRequest = str_contains($requestPath, '/incidents/');
+$isVisitorRequest = str_contains($requestPath, '/views/visitors/')
+    || str_contains($requestPath, '/views/student/visitors/');
+$isAdminUser = strtolower((string) ($_SESSION[AUTH_ROLE_SESSION] ?? '')) === ROLE_ADMIN;
+if (!empty($appConfig['advanced']['maintenance_mode']) && !$isLoginRequest && !$isEntryRequest && !$isIncidentRequest && !$isVisitorRequest && !$isAdminUser) {
+    http_response_code(503);
+    header('Retry-After: 3600');
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maintenance</title></head><body><h1>System maintenance</h1><p>Please try again later.</p></body></html>';
+    exit;
+}
+
+// Define public root for use in views and nested includes
+if (!defined('PUBLIC_ROOT')) {
+    define('PUBLIC_ROOT', __DIR__);
+}
 
